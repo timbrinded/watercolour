@@ -55,4 +55,6 @@ def test_sheets_painted_together_match_sheets_painted_alone() -> None:
         for name in ("water", "suspended", "deposited", "buried", "fixative", "substrate_change"):
             expected = getattr(alone, name)
             assert float((getattr(batched, name) - expected).abs().mean()) < 1e-3 * float(expected.abs().mean()), name
+        torch.testing.assert_close(batched.momentum, alone.momentum)
+        torch.testing.assert_close(batched.displacement, alone.displacement)
         assert bool((batched.dried_paint == alone.dried_paint).all())

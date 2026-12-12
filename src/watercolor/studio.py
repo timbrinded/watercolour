@@ -96,8 +96,16 @@ class Studio:
         if self.shared_clock is not None:
             self.shared_clock.pass_time(duration)
         else:
-            for sheet in self.sheets.values():
-                sheet.advance(duration)
+            for name, sheet in self.sheets.items():
+                remaining = duration
+                if self.recorder is not None and name == self.recorded_sheet:
+                    # The first eight-second drying frame would miss the entire wake.
+                    # Sample it at the solver's own time step, without adding time to the action.
+                    while remaining > self._time_step + 1e-9 and sheet.has_current():
+                        sheet.advance(self._time_step)
+                        remaining -= self._time_step
+                        self._record()
+                sheet.advance(remaining)
         self.clock += duration
 
     def _record(self, brush: tuple[float, float, float] | None = None) -> None:
@@ -308,7 +316,9 @@ class Studio:
         """Let the time step pass in which a tool crossed a piece of its line, recording a frame when one is due."""
         self._pass_time(self._time_step)
         self._since_frame += self._time_step
-        if self._since_frame >= STROKE_FRAME_INTERVAL and sheet_name == self.recorded_sheet:
+        if sheet_name == self.recorded_sheet and (
+            self._since_frame >= STROKE_FRAME_INTERVAL or (self.recorder and self.sheets[sheet_name].has_current())
+        ):
             self._since_frame = 0.0
             self._record((float(piece[-1, 0]), float(piece[-1, 1]), radius))
 

@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+import torch
 
 from watercolor.cli import _parser, main
 from watercolor.session import Configuration, RuleViolation, Session
@@ -151,6 +152,29 @@ def test_wetness_is_read_on_continuous_scales(tmp_path: Path) -> None:
     assert later["paper"] > painted["paper"]
     with pytest.raises(ValueError, match="off the sheet"):
         session.wetness([(200, 30)])
+
+
+def test_a_moving_wash_continues_across_passes_and_is_recorded_while_it_flows(tmp_path: Path) -> None:
+    session = new_session(tmp_path)
+    session.paint(
+        [
+            {"action": "load", "brush": "mop", "size": 24, "water": 1.0},
+            {"action": "stroke", "path": [[24, 30], [72, 30]]},
+            *STROKE,
+        ]
+    )
+    sheet = session.studio.sheets["painting"]
+    assert sheet.has_current()
+    resumed = Session(session.directory)
+    before = len(list((session.directory / "frames").iterdir()))
+    resumed.paint([{"action": "wait", "seconds": 8}])
+    # An ordinary eight-second wait records forty frames. The rapid part of
+    # the motion needs closer sampling, without changing the simulation.
+    assert len(list((session.directory / "frames").iterdir())) > before + 40
+    sheet.advance(8)
+    actual = resumed.studio.sheets["painting"]
+    for name in ("water", "suspended", "deposited", "momentum", "displacement"):
+        torch.testing.assert_close(getattr(actual, name), getattr(sheet, name))
 
 
 def test_waiting_for_the_film_to_thin_ends_when_it_has(tmp_path: Path) -> None:

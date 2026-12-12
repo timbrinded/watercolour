@@ -1,0 +1,19 @@
+[
+  {"action": "load", "brush": "mop", "size": 43, "pigments": {}, "water": 1},
+  {"action": "stroke", "path": [[75, 125, 0.95], [157, 100, 1], [248, 119, 0.8]], "speed": 175, "smooth": true},
+  {"action": "load", "brush": "mop", "size": 43, "pigments": {}, "water": 1},
+  {"action": "stroke", "path": [[57, 160, 0.8], [147, 151, 1], [255, 166, 1]], "speed": 175, "smooth": true},
+  {"action": "load", "brush": "mop", "size": 43, "pigments": {}, "water": 1},
+  {"action": "stroke", "path": [[81, 202, 0.85], [170, 212, 0.93], [241, 198, 0.9]], "speed": 175, "smooth": true},
+  {"action": "wait", "seconds": 0.8},
+  {"action": "load", "brush": "round", "size": 19, "pigments": {"hansa_yellow": 1.65}, "water": 0.92},
+  {"action": "stroke", "path": [[94, 149, 0.5], [122, 118, 1.0], [171, 109, 0.8], [188, 120, 0.5]], "speed": 133, "smooth": true},
+  {"action": "load", "brush": "round", "size": 23, "pigments": {"quinacridone_rose": 1.7}, "water": 0.9},
+  {"action": "stroke", "path": [[122, 181, 0.3], [164, 155, 0.95], [206, 138, 0.9], [235, 158, 0.5]], "speed": 135, "smooth": true},
+  {"action": "load", "brush": "round", "size": 20, "pigments": {"phthalo_blue": 1.5, "phthalo_turquoise": 0.85}, "water": 0.98},
+  {"action": "stroke", "path": [[204, 195, 0.45], [171, 210, 0.85], [110, 186, 0.89], [94, 161, 0.54]], "speed": 126, "smooth": true},
+  {"action": "wait", "seconds": 1},
+  {"action": "load", "brush": "round", "size": 12, "pigments": {}, "water": 0.84},
+  {"action": "stroke", "path": [[79, 167, 0.5], [124, 132, 0.86], [178, 127, 0.95], [207, 159, 1], [193, 188, 0.9], [154, 186, 1], [144, 159, 0.8], [168, 149, 0.55]], "speed": 140, "smooth": true},
+  {"action": "wait", "seconds": 6}
+]

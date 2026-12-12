@@ -2,7 +2,7 @@
 name: paint-watercolour
 description: Paint a watercolour with the `watercolor` harness (github.com/timbrinded/watercolour) - a simulated sheet, brushes and paint driven stroke by stroke with no undo. Use this whenever asked to paint, sketch, illustrate or make a picture, landscape, study or copy with the watercolour rig, to continue or finish a painting session, or to judge why a painting made with it looks stiff, flat or muddy, even if the request never says "watercolor" or names the command.
 metadata:
-  version: "0.14.0"
+  version: "0.15.0"
 ---
 
 # Painting with the watercolour harness
@@ -13,7 +13,7 @@ Supporting references in this skill directory:
 
 - `references/actions.md` — Read before writing any pass: the exact fields of every action, the nineteen brush heads, the nine hairs, and the paint box.
 - `references/shapes-and-fills.md` — Read before making or filling a shape from an idea (a leaf, a pebble, a cloud, a wall), before using a brush head or a kind of mark you have not yet seen alone on this painting, and whenever a sheet looks boxy, stepped, dotted or patterned: choosing a mark by its shape, the shapes one stroke makes, filling a shape without rows, and when to look at each stroke.
-- `references/wet-in-wet.md` — Read before any passage where colours must run into one another or an edge must be softened: charging a colour into a wet wash, a variegated wash inside a crisp shape, blending a join, pulling out an edge, lifting a pale line. It gives the film depths and brush fullness each one needs.
+- [Wet in wet](references/wet-in-wet.md) — Read before blending colours, softening an edge, charging a wash or lifting a light. The wet and dry studies show when to let colours meet, carry one into another, steer a pool or leave it alone.
 - `references/glazing-and-economy.md` — Read when planning transparent layered washes, painting white or pale subjects against bare paper, working to a tight stroke count, or diagnosing why an attempt looks opaque, stripey, or overworked.
 - `references/water.md` — Read before painting the sea, waves, surf, foam, spray or a wet beach, from an idea or from a photograph: which method suits each passage (row washes, traced troughs, crisp foam layers, negative lace, masking fluid), in what order, and what failed.
 - `references/pastorals.md` — Read before painting winter farmland from an idea: a ploughed field and its furrows, frost and rime, a warm glow under a blue sky, a bare tree, a hedgerow, a gate or an implement. It gives the measured strengths for soil, trenches, rime and twigs, the layout to check on a diagram first, and the passages no sheet has yet solved.
@@ -37,6 +37,8 @@ The harness is the repository https://github.com/timbrinded/watercolour. Before 
 Check the version with `watercolor --version`. Reading wetness as numbers (`look --at`), waiting on the film, and the `drain` action need 0.5.0 or later; if the flag is refused or the version is older, say so and offer `uv tool upgrade watercolor`. Carrying on after a command is cut short needs 0.5.2 or later: on an older version a `paint` killed part-way leaves the painting refusing every later command, so upgrade before painting anything that matters. Water showing as light in the picture needs 0.6.0 or later: on an older version a wet wash and a dry one look almost alike. The lit rim of a pool that stands proud needs 0.7.0. Masking fluid (`mask`, `unmask`) needs 0.8.0. The pen and its inks, fixative (`fix`), hot-press and rough paper (`--support`), a printed ground and the paints that must be named in `--palette` need 0.10.0. Paint laid over dried paint as a new layer, the covering paints and a transparent `hansa_yellow` need 0.11.0; on an older version a light laid over a dark mixes into it and greys. Coloured pencil and pastel (`draw`) and pencil after paint (`--pencil-after-paint`) need 0.12.0. A painting takes as many strokes as it needs from 0.13.0; on an older version `new` sets a budget of 150 strokes that cannot be raised afterwards, so give `--stroke-budget` a figure well above what the picture could need.
 
 From 0.14.0 each sheet dimension can be up to 4096 pixels. On large sheets choose the palette carefully. Each extra pigment adds to the memory and time needed for every stroke. Brush sizes are in pixels, so rehearse the largest marks at their intended scale.
+
+Brush-driven currents need 0.15.0 or later. A moving pool keeps its momentum between passes. An older sheet opens with its water at rest. To reproduce an earlier painting, keep the engine version as well as the seed and passes.
 
 A painting is just a directory, so it can live anywhere; `paintings/` in the current directory is the usual place. The brush guide with a chart of every mark is `docs/brushes.md` in the repository.
 
@@ -87,17 +89,18 @@ A style file in `references/styles/` describes a different manner, with defaults
 
 ## Water is the clock
 
-Everything depends on how wet the paper is where your brush lands, and wetness is a scale, not a set of states. The harness gives it as two numbers: `film`, the depth of water standing on the surface, and `paper`, how full the sheet itself is, from 0 to 1. Read them where you are about to paint, before you paint there:
+Read the water under the next stroke. `film` measures the water standing on the surface. `paper` measures how full the sheet itself is, from 0 to 1. For a blend, check both sides and the join between them.
 
 ```bash
-watercolor look paintings/<name> --view wetness --at 240,180 --at 400,300
+watercolor look paintings/<name> --view wetness --at 228,180 --at 240,180 --at 252,180
 ```
 
 | Where the brush lands | What a new stroke does there |
 |---|---|
 | **Paper dry, no film** | Keeps a hard edge, and dries darker at that edge than in its middle. Use for crisp shapes and glazes. |
-| **Film of 0.5 and deeper** (a wash just laid, or laid twice) | Spreads to twice its width or more and blends softly into what is there; strong paint is diluted to half its strength or less. Wet-in-wet at its loosest. |
-| **Film of 0.15 to 0.5** (the shine is still on) | Spreads to about one and a half times its width and holds a soft edge. Good for soft shadows, for deepening a wash and for accents that must stay put. |
+| **Film around 1.0** | A sweep pulls colour along after the brush lifts. Water beside the stroke can flow back. Leave room beyond the end of the mark. |
+| **Film around 0.5** | Colours still soften together, with much less travel after the stroke. Good for a quiet join or a turning shadow. |
+| **Film of 0.15 to 0.3** | For a local accent, give a small brush less water. A full brush can push a ragged rim into the wash. |
 | **Film under about 0.1** (the shine is going) | Dangerous. Paint or water from a brush wetter than the paper floods back into the drying wash and leaves a bloom. Wanted sometimes, a ruined sky otherwise. |
 | **Paper damp, no film** (`paper` above about 0.6) | The same danger, with a ragged edge. Wait for `dry`. |
 
@@ -114,15 +117,15 @@ watercolor look paintings/<name> --view wetness --at 240,180 --at 400,300
 
 The lights are water, not paint. They go as the film goes, a finished painting has none, and the value and wetness views leave them out. The picture tells a deep film from a thin one and from none. It does not tell 0.3 from 0.6, so read the depth with `--at` where the amount matters.
 
-**The sheet's clock runs only while an action is carried out.** A wash does not dry while you look at it or think. So when the next strokes depend on the film (a charge, a blend, a softened edge), end the pass while the wash is still wet, look at the picture that comes back, and send those strokes as the next pass. A pass that ends in `dry` returns a picture with no water in it, and by then the wet work can no longer be done.
+**Check which way the colour is moving.** End the pass with the brush lift. Looking pauses the sheet. Compare the end of the stroke with the same place after a pass containing only `[{"action": "wait", "seconds": 1}]`. Follow the pigment edge, since the lamp reflection moves too. If colour is already running into the space you want filled, give it time before adding another stroke. A `dry` action takes the wash all the way through that movement.
 
 A wash laid once with a round starts with a film of about 0.5 (about 0.8 from a mop) and is down to 0.12 in about a minute; laid twice over it starts at 0.6 to 1.2 and lasts a minute and a half or more. Those times hold on cold press and rough; on hot press each depth comes about 15 seconds later, yet the sheet is dry 40 to 50 seconds sooner. Strokes take time to make, and that time comes out of it. So:
 
 - **Lay a wash quickly.** Use a big brush, fast strokes (`"speed": 280`), and overlapping rows about one brush radius apart. Rows that only just touch leave a line between them: spaced at the full painted width they left a hairline of dry paper that pigment would not cross, and spaced at 1.4 times `size` or closer they closed every time.
-- **Time the next stroke by the film, not by a guess at the seconds.** `{"action": "wait", "seconds": 300, "at": [240, 180], "film": 0.12}` waits until the film at that point has thinned to 0.12, or 300 seconds at most. It is the painter watching the shine go off.
+- **Catch a drying wash by depth.** `{"action": "wait", "seconds": 300, "at": [240, 180], "film": 0.12}` waits up to 300 seconds for the film at one point to reach 0.12 or less. Check the returned view before lifting a line. A current can refill a thin spot while the rest of the wash is still deep.
 - **Do not go back into a wash whose film is under about 0.1** with a wet brush unless you want the bloom.
 - **Use `{"action": "dry"}` before a glaze or a crisp shape.**
-- **The brush has a scale too.** `{"action": "drain", "water": 0.6}` touches it to a cloth: it keeps its colour and loses fullness. Full, it floods; at about 0.6 it gives colour to a wet wash and blends a join; at about 0.45 it pulls out an edge; at 0.2 it lifts paint. The brush must never be wetter than the paper it touches. `references/wet-in-wet.md` has the method for each.
+- **Choose the load before the moment arrives.** A fresh `load` at `"water": 0.6` lets you put colour straight into a moving wash. A `drain` caps the fullness of the brush in hand and takes a second while the paint keeps flowing. Use about 0.45 for pulling out an edge and 0.2 for lifting.
 
 ## Make each mark with a brush that fits it
 
@@ -222,12 +225,12 @@ Give every point a time `t` in seconds, or give none. With none, the brush trave
 - **Graded wash:** rows from the top, each load a little weaker (or warmer) than the last, all laid before the first loses its shine.
 - **A sky:** one wet pass from edge to edge, in three or four broad strokes of a large mop, strongest at the top, and then left alone. Going back to wet part of it again dries with a watermark across the sky. For a warm glow under the blue, lay that first as its own pale graded wash and `dry` it, so that the blue glazes over it and does not mix with it into green; then wet the whole sky with clear water and lay the blue into that. Clouds are lifted out of the wet wash with `blot` (radius about 60, their edges then softened with a mop drained to 0.55) or left as bare paper; clouds painted on as extra patches make a blotchy sky. French ultramarine and cerulean gather into specks in a wash this deep, so use cobalt blue where the sky should be smooth.
 - **Cutting in round a shape, then filling:** cut the edge with a small brush and flood the rest from it at once, a stretch at a time, while the cut edge still has a film on it (read it: 0.3 or more). An edge left to dry before the fill reaches it blooms at the join, and an edge tidied afterwards with strokes over dry paint dries with a darker tramline along it. Wetting the area with clear water first also works, but stop the water exactly at any contour that must stay crisp: carried past it, it turns that edge to fog.
-- **Soft edge on one side:** lay the stroke, then run a clean brush drained to about 0.45 (`"pigments": {}, "water": 0.45`) along the edge you want softened, just touching it. Repeat a little further out for a longer fade.
+- **Soft edge on one side.** While the edge is wet, skim along it once with a clean damp round (`"pigments": {}, "water": 0.45`). Keep the centre of the brush just outside the colour. Ease off along the edge. A long stroke away from it can pull a tail of colour into the light.
 - **Form on a cylinder or a box:** the shadow tone down the shadow side right to the edge, softened inward as above.
-- **Dark into wet (charging):** while a shape still has a film of 0.3 or more, touch a stronger mix into it with a brush drained to 0.6, in two or three strokes, and leave it to spread. Do not stir. Deeper film, further spread; see `references/wet-in-wet.md`.
+- **Blending wet colours.** Let two fresh colours just touch for a gradient. For a local charge, touch in stronger paint and lift. To carry one colour into the other, start inside it and cross the join once. A faster sweep carries colour farther in deep water. Running a clean brush back and forth along the join can lift a pale seam. See the [wet and dry comparisons](references/wet-in-wet.md#joining-two-colours).
 - **Several colours in one shape (a variegated wash):** lay the whole shape pale and deep, then each colour over its own part as patches that touch, then a few much stronger touches once the film is down to 0.3. The full method, with a leaf as its example, is in `references/wet-in-wet.md`.
 - **Varied masses (foliage, scrub):** many short touches of two or three related colours laid wet into each other, the outer ones from a nearly dry brush for a ragged edge.
-- **Gravity pooling and runs:** a gentle `tilt` (`0.05` to `0.08`) on a high-water pale wash (`"water": 0.80` to `0.84`) drains the sunlit upper edge airy while settling pigment cleanly toward the shadow side, often saving a separate clear-water grid pass. Tilts above `0.18` break into visible vertical runs and drips. A tilt moves everything that is wet anywhere on the sheet, so tilt only while the passages that must stay put (a face, a crisp edge) are dry or not yet painted. Set the tilt back to zero before drying.
+- **Gravity pooling and runs.** To draw colour down a wet wash, try `{"action": "tilt", "x": 0, "y": 0.08}` for six seconds of `wait`, then set both axes to zero and look. A longer tilt carries more colour downhill. Every wet passage on the sheet feels it. Use a brush for a local turn.
 - **Contact shadow into a wet ground wash:** sweep a fast `hake` ground stroke first and touch the darker contact shadow under feet, paws, or a base directly into it while it is still wet; laid onto dry paper later, a narrow contact line dries as an isolated grey worm.
 - **Lifting:** a brush drained to 0.2, twice along the same line while the film is between 0.3 and 0.1, takes off a third or more of the colour: veins, a highlight on water, the light side of a stem. `blot` takes up most of the water and loose pigment under it. Neither works once the film has gone.
 - **Fine lines:** a rigger of size about 1, moderate strength, full water. Reload for each line. A line that must be dark and crisp is the pen's (0.10.0): a one-pixel line of `carbon_ink` at 1 dries at 0.047 with paper either side, where a rigger of size 1 at `ivory_black` 4 dried at 0.29.

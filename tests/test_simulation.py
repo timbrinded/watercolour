@@ -493,10 +493,25 @@ def test_the_finest_ring_of_masking_fluid_keeps_out_water_from_every_side(studio
 def test_a_sheet_saved_before_crisp_marks_existed_still_loads(studio: Studio) -> None:
     sheet = studio.sheets["painting"]
     mask_disc(studio)
-    state = {name: value for name, value in sheet.state().items() if name != "crisp"}
+    # On CPU the state tensors share storage with the sheet until saved.
+    state = {name: value.clone() for name, value in sheet.state().items() if name != "crisp"}
     sheet.mask.zero_()
     sheet.load_state(state)
     assert float(sheet.mask.sum()) > 0.0 and not bool(sheet.crisp.any())
+    torch.testing.assert_close(sheet.mask.cpu(), state["mask"])
+
+
+def test_a_wash_saved_before_currents_resumes_at_rest(studio: Studio) -> None:
+    sheet = studio.sheets["painting"]
+    lay_wet_patch(studio)
+    state = {name: value.clone() for name, value in sheet.state().items() if name not in ("momentum", "displacement")}
+    assert sheet.momentum.any() and sheet.displacement.any()
+    sheet.water.zero_()
+    sheet.suspended.zero_()
+    sheet.load_state(state)
+    assert not sheet.momentum.any() and not sheet.displacement.any()
+    torch.testing.assert_close(sheet.water.cpu(), state["water"])
+    torch.testing.assert_close(sheet.suspended.cpu(), state["suspended"])
 
 
 INKS = ["carbon_ink", "soluble_ink"]

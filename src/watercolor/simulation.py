@@ -3,8 +3,8 @@
 The model follows Curtis, Anderson, Seims, Fleischer and Salesin,
 "Computer-Generated Watercolor" (SIGGRAPH 1997): a film of surface water that
 carries suspended pigment, a layer of pigment deposited on the paper, and water
-held inside the paper. Surface flow is a thin-film flux driven by the height of
-the water surface instead of the paper's staggered-grid velocity solver.
+held inside the paper. A thin-film equation levels the wash. In standing water
+the brush also excites a shallow-water disturbance with its own momentum.
 
 Paint laid over paint that has dried forms a new layer, as Curtis's glazes do. The
 top layer and the dried layer under it are kept as pigment, and water lifts from
@@ -43,9 +43,9 @@ class SimulationParameters:
     wetting_depth: float = 0.15  # film depth over which that pull fades
     wettable_saturation: float = 0.3  # share of capacity at which paper is fully wettable
     wicking: float = 0.3  # mobility of water along the surface of damp paper; it feeds the drying edge of a wash
-    marangoni: float = 10.0  # strength of the surface stream from paint-rich toward clear water
+    marangoni: float = 2.6  # strength of the surface stream from paint-rich toward clear water
     thickness_limit: float = 8.0
-    stream_minimum_depth: float = 0.35  # film depth below which there is no surface stream
+    stream_minimum_depth: float = 0.28  # film depth below which there is no surface stream
     dry_advance_depth: float = 1.2  # depth at which a puddle creeps onto dry paper
     damp_advance_depth: float = 0.03  # depth at which it creeps onto damp paper
     # Deepest film whose depth adds to the surface stream. Its square is the fastest the film may flow, which the
@@ -58,7 +58,7 @@ class SimulationParameters:
     viscosity: float = 1.2  # how much dissolved paint slows the flow
     wet_threshold: float = 0.01  # surface water above this depth can flow
     damp_threshold: float = 0.6  # paper saturation fraction that admits surface water
-    pigment_diffusion: float = 2.0
+    pigment_diffusion: float = 0.27
     resolubility: float = 0.4  # scale of lifting relative to settling
     granulation_strength: float = 0.4
     sedimentation: float = 22.0  # how fast a granulating pigment in deep water rolls down the grain
@@ -72,6 +72,8 @@ class SimulationParameters:
     capacity_maximum: float = 0.5
     capillary_diffusion: float = 0.03
     paper_evaporation_rate: float = 0.002
+    wave_speed: float = 32.0  # wave speed at unit free depth, in pixels per second
+    bottom_drag: float = 0.28  # rate of momentum loss to the paper at unit free depth
 
 
 @dataclass(frozen=True)
@@ -113,6 +115,13 @@ PICKUP_SHARE = 0.25
 
 # Share of the brush's push on pigment that also applies to the water.
 WATER_PUSH_SHARE = 0.3
+
+# The hairs displace this fraction of the brush's target depth as they enter a pool.
+BRUSH_IMMERSION = 0.3
+
+# Maximum travel along either axis in one explicit substep, in cells.
+WAVE_COURANT = 0.32
+CURRENT_COURANT = 0.2
 
 # Length in pixels of each short move of the sweep.
 PUSH_MOVE = 3.0
@@ -375,10 +384,83 @@ def _limit_outflow(flux_y: Tensor, flux_x: Tensor, available: Tensor) -> tuple[T
     return flux_y, flux_x
 
 
+def _current_flux(
+    momentum: Tensor, displacement: Tensor, speed_squared: Tensor, limit: Tensor, dt: float, axis: int
+) -> Tensor:
+    """Accelerate the film down the slope of a disturbance, returning its volume flux."""
+    lower, upper = _faces(momentum, axis)
+    slope = torch.sub(*_faces(displacement, axis))
+    # The shallow-water wave speed squared is gravity times free depth. Take the
+    # shallower depth at each face so dry paper and masking fluid are walls.
+    wave = torch.minimum(*_faces(speed_squared, axis))
+    impulse = 0.5 * dt * wave * slope
+    lower += impulse
+    upper += impulse
+    momentum.clamp_(min=-limit, max=limit)
+    # The two cells send opposite travelling waves across the face. The pressure jump term
+    # damps cell-scale waves without diffusing the pigment or the tangential current.
+    return 0.5 * dt * (lower + upper + wave.sqrt() * slope) * (wave > 0)
+
+
+def _current(
+    momentum: Tensor,
+    displacement: Tensor,
+    film: _Film,
+    sealed: Tensor,
+    flux_y: Tensor,
+    flux_x: Tensor,
+    p: SimulationParameters,
+    dt: float,
+) -> tuple[Tensor, Tensor]:
+    """Advance the fast disturbance over the slowly levelling film.
+
+    Displacement is a pressure head relative to the slow film, not a second
+    reservoir. Its gradient drives horizontal momentum in both directions.
+    The divergence of that current changes the head, so a wave can travel
+    across a level wash and turn back at the rim. The water carries its own
+    momentum as well as pigment, so a brush can leave rotating currents.
+    """
+    depth = (film.water - SHINE_DEPTH).clamp(0, p.mobility_depth_limit) * ~sealed
+    # Implicit bed friction increases with viscosity and as the inverse square
+    # of depth. Where the water lies within the grain, only the slow flow remains.
+    drag = p.bottom_drag * (1.0 + p.viscosity * film.thickness) * dt
+    depth_squared = depth.square()
+    momentum *= depth_squared / (depth_squared + drag).clamp(min=1e-9)
+    speed_squared = (depth * p.wave_speed**2).clamp(max=(WAVE_COURANT / dt) ** 2)
+    limit = film.water * (CURRENT_COURANT / dt)
+    surge_y = _current_flux(momentum[0], displacement, speed_squared, limit, dt, 0)
+    surge_x = _current_flux(momentum[1], displacement, speed_squared, limit, dt, 1)
+    total_y, total_x = _limit_outflow(flux_y + surge_y, flux_x + surge_x, film.water)
+    # Only the additional water that actually crossed each face changes the wave height.
+    _transport(displacement, total_y - flux_y, total_x - flux_x)
+    displacement *= 1.0 / (1.0 + dt * p.bottom_drag)
+    velocity = momentum / film.water.clamp(min=SHINE_DEPTH)
+    _transport(momentum, _carried(velocity, total_y, 0), _carried(velocity, total_x, 1))
+    return total_y, total_x
+
+
+def _carried(concentration: Tensor, flux: Tensor, axis: int, wet: Tensor | None = None) -> Tensor:
+    """Carry an amount per unit water from the upstream cell across each face.
+
+    For pigment in a fast current, reconstruct its concentration at the face.
+    Using just the cell mean blurs a streak every time it crosses a cell.
+    """
+    lower, upper = _faces(concentration, axis)
+    if wet is None:
+        return torch.where(flux > 0, lower, upper) * flux
+    gradient = (upper - lower) * torch.logical_and(*_faces(wet, axis))
+    left, right = _faces(gradient, axis)
+    # Half a van Leer slope: zero at an extremum or beside a dry cell.
+    slope = (left * right).clamp(min=0) / (left.abs() + right.abs()).clamp(min=1e-9) * left.sign()
+    pad = (0, 0, 1, 1) if axis == 0 else (1, 1, 0, 0)
+    low, high = _faces(F.pad(slope, pad), axis)
+    return torch.where(flux > 0, lower + low, upper - high) * flux
+
+
 def _pigment_flux(concentration: Tensor, water: Tensor, wet: Tensor, flux: Tensor, spread: float, axis: int) -> Tensor:
     """Pigment carried by the water flux, plus diffusion through the film."""
     lower, upper = _faces(concentration, axis)
-    carried = torch.where(flux > 0, flux * lower, flux * upper)
+    carried = _carried(concentration, flux, axis)
     wet_lower, wet_upper = _faces(wet, axis)
     depth_lower, depth_upper = _faces(water, axis)
     depth = torch.minimum(depth_lower, depth_upper).clamp(max=1.0) * (wet_lower & wet_upper)
@@ -407,8 +489,8 @@ class Sheet:
     tools (brush, blot, graphite) work on a single sheet.
     """
 
-    # Fields that a painting begun before masking fluid, crisp marks, fixative or layers of paint existed has no record
-    # of; they start empty, except that which paint has dried is worked out from the water (load_state).
+    # Fields older paintings may have no record of. They start empty, except that
+    # which paint has dried is worked out from the water (load_state).
     OPTIONAL_STATE_FIELDS = (
         "mask",
         "mask_water",
@@ -418,6 +500,8 @@ class Sheet:
         "buried",
         "substrate_change",
         "dried_paint",
+        "momentum",
+        "displacement",
     )
     STATE_FIELDS = ("water", "saturation", "suspended", "deposited", "graphite", *OPTIONAL_STATE_FIELDS)
 
@@ -444,6 +528,9 @@ class Sheet:
         # Absorbency varies broadly across the sheet and only slightly with the grain.
         self.capacity = parameters.capacity_minimum + span * (1.0 - 0.8 * cockle - 0.2 * tooth)
         self.water = torch.zeros_like(tooth)
+        # Depth times velocity, in (y, x) order, and the disturbance of the free surface.
+        self.momentum = torch.zeros(2, *tooth.shape, device=device)
+        self.displacement = torch.zeros_like(tooth)
         self.saturation = torch.zeros_like(tooth)
         self.suspended = torch.zeros(len(pigments), *tooth.shape, device=device)
         self.deposited = torch.zeros(len(pigments), *tooth.shape, device=device)
@@ -696,6 +783,10 @@ class Sheet:
     def has_surface_water(self) -> bool:
         return bool((self.water > 0).any()) or bool((self.mask_water > 0).any())
 
+    def has_current(self) -> bool:
+        """Is the current strong enough to follow in the time-lapse?"""
+        return bool((self.momentum.abs() > 1.0).any())
+
     def is_drying(self) -> bool:
         return self.has_surface_water() or bool((self.saturation > 0).any())
 
@@ -827,6 +918,10 @@ class Sheet:
         downhill_y = drift * torch.sub(*_faces(tooth, 0))
         downhill_x = drift * torch.sub(*_faces(tooth, 1))
 
+        momentum = self.momentum[..., *region]
+        displacement = self.displacement[..., *region]
+        moving = bool(momentum.any() | displacement.any())
+        step = dt / p.flow_substeps
         for _ in range(p.flow_substeps):
             wet = water > p.wet_threshold
             concentration = suspended / water.clamp(min=1e-6)
@@ -846,7 +941,11 @@ class Sheet:
             flux_x = _water_flux(film, p, rate, 1, self.tilt[0]) * open_x
 
             # A cell cannot give away more water than it holds.
-            flux_y, flux_x = _limit_outflow(flux_y, flux_x, water)
+            base_y, base_x = _limit_outflow(flux_y, flux_x, water)
+            if moving:
+                flux_y, flux_x = _current(momentum, displacement, film, sealed, base_y, base_x, p, step)
+            else:
+                flux_y, flux_x = base_y, base_x
 
             # Paint lowers surface tension, so the surface of the film streams from paint-rich
             # water toward clear water while clear water returns beneath it (the Marangoni
@@ -855,8 +954,11 @@ class Sheet:
             stream_x = _surface_stream(film, p, surface_rate, 1) * open_x
             stream_y, stream_x = _limit_outflow(stream_y, stream_x, 0.5 * water)
 
-            pigment_y = _pigment_flux(concentration, water, wet, flux_y + stream_y, spread, 0)
-            pigment_x = _pigment_flux(concentration, water, wet, flux_x + stream_x, spread, 1)
+            pigment_y = _pigment_flux(concentration, water, wet, base_y + stream_y, spread, 0)
+            pigment_x = _pigment_flux(concentration, water, wet, base_x + stream_x, spread, 1)
+            if moving:
+                pigment_y += _carried(concentration, flux_y - base_y, 0, wet)
+                pigment_x += _carried(concentration, flux_x - base_x, 1, wet)
             pigment_y = pigment_y + _sediment_flux(suspended, water, wet, downhill_y, 0)
             pigment_x = pigment_x + _sediment_flux(suspended, water, wet, downhill_x, 1)
             # Flow, stream and diffusion together must not take more of a pigment than a cell holds.
@@ -936,6 +1038,13 @@ class Sheet:
         # Paint has dried once no film stands on it and the paper is no fuller than damp. Paint laid on it later is a
         # new layer, even if clear water wets it again first.
         self.dried_paint[..., *region] |= self._dried(water, saturation, self.capacity[..., *region], deposited)
+        # A broken film cannot retain a current for the next wash. Also retire
+        # subpixel residuals so the long tail of drying needs only thin-film flow.
+        momentum = self.momentum[..., *region]
+        displacement = self.displacement[..., *region]
+        moving = (water > SHINE_DEPTH) & (momentum.abs().amax(0) + p.wave_speed * displacement.abs() > 0.001)
+        momentum *= moving
+        displacement *= moving
 
         # Beads of paint on masking fluid dry where they stand: the rubber takes up nothing, so they only
         # evaporate, and as fast as the edge of a wash. Their paint dries on the rubber.
@@ -1077,6 +1186,14 @@ class Sheet:
         # The share of each cell that is open paper; the rest is masking fluid, which the brush meets instead.
         masked = self.mask[rows, columns]
         on_paper = footprint * (1.0 - masked)
+        # A stroke in standing water sets it moving. The hairs exchange momentum over
+        # their footprint, leaving the current to carry the paint after the brush lifts.
+        free = ((water - SHINE_DEPTH) / (1.0 - SHINE_DEPTH)).clamp(0, 1)
+        entering = free * ~reached[rows, columns]
+        momentum = self.momentum[:, rows, columns]
+        if distance > 0:
+            velocity = contact.push * travel.flip(0) / self.parameters.time_step
+            momentum.lerp_(water * velocity[:, None, None], on_paper * free)
         if available_water > 0:
             self._open_layer(rows, columns, on_paper > LAYER_FOOTPRINT, reached)
         suspended = self.suspended[:, rows, columns]
@@ -1128,7 +1245,9 @@ class Sheet:
         # A brush that is not full soaks up standing water and the paint in it, and the emptier
         # the brush the thinner the film it can draw from.
         soaked = contact.thirst * on_paper * (water - contact.draw_depth).clamp(min=0)
-        taken = suspended * (soaked / water.clamp(min=1e-6))
+        share = soaked / water.clamp(min=1e-6)
+        taken = suspended * share
+        momentum *= 1.0 - share
         suspended -= taken
         water -= soaked
         pigment_out -= taken.sum(dim=(1, 2))
@@ -1148,6 +1267,10 @@ class Sheet:
             beaded *= available_water / used
             used = available_water
         water += added
+        # The entering hairs displace water even in a stationary dab. Only the first
+        # exchange strikes the pool. A resting brush feeds the bead gradually.
+        immersed = BRUSH_IMMERSION * contact.target_depth * on_paper
+        self.displacement[rows, columns] += entering * (immersed + added - soaked)
         suspended += added * paint
         beads += beaded
         self.mask_pigment[:, rows, columns] += beaded * paint
@@ -1272,6 +1395,8 @@ class Sheet:
         """Press absorbent tissue onto the sheet."""
         rows, columns, coverage = self._coverage(points, radii, 0.3)
         self.water[rows, columns] *= 1.0 - 0.9 * coverage
+        self.momentum[:, rows, columns] *= 1.0 - 0.9 * coverage
+        self.displacement[rows, columns] *= 1.0 - 0.9 * coverage
         self.suspended[:, rows, columns] *= 1.0 - 0.9 * coverage
         self.saturation[rows, columns] *= 1.0 - 0.3 * coverage
         # Tissue takes up the beads standing on masking fluid too, and the wet paint in them.
@@ -1374,11 +1499,11 @@ class SheetBatch:
         self._stack = Sheet(paper, first.pigments, first.parameters)
         self._stack._painted_sheets = self.sheets
         for index, sheet in enumerate(sheets):
-            for name in ("water", "saturation", "mask", "mask_water", "fixative", "dried_paint"):
+            for name in ("water", "saturation", "mask", "mask_water", "fixative", "dried_paint", "displacement"):
                 held = getattr(self._stack, name)[index]
                 held.copy_(getattr(sheet, name))
                 setattr(sheet, name, held)
-            for name in ("suspended", "deposited", "buried", "mask_pigment"):
+            for name in ("suspended", "deposited", "buried", "mask_pigment", "momentum"):
                 held = getattr(self._stack, name)[:, index]
                 held.copy_(getattr(sheet, name))
                 setattr(sheet, name, held)
