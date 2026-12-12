@@ -8,7 +8,7 @@ watercolor new <directory> --prompt "<brief>" [--size 512] [--height 360] [--see
     [--palette name,name,...] [--stroke-budget N] [--no-scrap] [--no-pencil] [--pencil-after-paint]
 ```
 
-- `--size` is the width in pixels (128 to 1024); `--height` makes the sheet other than square.
+- `--size` sets the width in pixels and `--height` defaults to the width. Each dimension can be 128 to 4096 pixels from 0.14.0 onwards. Earlier versions accept up to 1024 pixels.
 - `--palette` names the paint box for this painting; the default is the thirteen paints of the first table under [Paints](#paints). The paints of the second table must be named here.
 - `--stroke-budget` sets a limit on strokes, blots, pen lines, dry-media lines (`draw`), masking and fixative on the painting itself. A pass that would exceed it is refused whole, and the limit cannot be changed once the painting is started. Without it there is no limit (0.13.0 or later; before, the limit was 150 unless another was given). Give one only when the brief asks for a set number of strokes.
 - `--no-pencil` refuses `pencil`, `erase` and `draw` on the painting. `--pencil-after-paint` (0.12.0 or later) allows `pencil` once paint is on the painting; without it pencil is the underdrawing only. The two cannot be given together.

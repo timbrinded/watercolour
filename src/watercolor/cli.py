@@ -24,6 +24,17 @@ from .pigments import DEFAULT_PALETTE
 from .session import Configuration, RuleViolation, Session
 from .simulation import SUPPORTS
 
+MIN_DIMENSION = 128
+MAX_DIMENSION = 4096
+DIMENSION_RANGE = f"{MIN_DIMENSION}..{MAX_DIMENSION}"
+
+
+def _dimension(text: str) -> int:
+    pixels = int(text)
+    if not MIN_DIMENSION <= pixels <= MAX_DIMENSION:
+        raise argparse.ArgumentTypeError(f"expected {DIMENSION_RANGE} pixels, got {pixels}")
+    return pixels
+
 
 def _region(text: str) -> tuple[int, int, int, int]:
     x0, y0, x1, y1 = (int(part) for part in text.split(","))
@@ -45,8 +56,8 @@ def _parser() -> argparse.ArgumentParser:
     new = commands.add_parser("new", help="start a painting on a fresh sheet")
     new.add_argument("directory", type=Path)
     new.add_argument("--prompt", required=True)
-    new.add_argument("--size", type=int, default=512, choices=range(128, 1025), metavar="128..1024")
-    new.add_argument("--height", type=int, choices=range(128, 1025), metavar="128..1024", help="if not square")
+    new.add_argument("--size", type=_dimension, default=512, metavar=DIMENSION_RANGE, help="sheet width in pixels")
+    new.add_argument("--height", type=_dimension, metavar=DIMENSION_RANGE, help="defaults to the width")
     new.add_argument("--seed", type=int, default=0)
     new.add_argument("--support", default="cold_press", choices=SUPPORTS, help="what the painting is painted on")
     new.add_argument("--ground", type=Path, metavar="IMAGE", help="an image printed on the sheet before any paint")
