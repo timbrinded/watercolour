@@ -2,7 +2,7 @@
 name: paint-watercolour
 description: Paint a watercolour with the `watercolor` harness (github.com/timbrinded/watercolour) - a simulated sheet, brushes and paint driven stroke by stroke with no undo. Use this whenever asked to paint, sketch, illustrate or make a picture, landscape, study or copy with the watercolour rig, to continue or finish a painting session, or to judge why a painting made with it looks stiff, flat or muddy, even if the request never says "watercolor" or names the command.
 metadata:
-  version: "0.13.0"
+  version: "0.14.0"
 ---
 
 # Painting with the watercolour harness
@@ -35,6 +35,8 @@ The harness is the repository https://github.com/timbrinded/watercolour. Before 
 3. Otherwise it is not available. Tell the user, and offer to install it with `uv tool install git+https://github.com/timbrinded/watercolour`. It needs Python 3.13 or newer and `ffmpeg`, and the first install downloads PyTorch, which is several gigabytes, so do not start it without saying so.
 
 Check the version with `watercolor --version`. Reading wetness as numbers (`look --at`), waiting on the film, and the `drain` action need 0.5.0 or later; if the flag is refused or the version is older, say so and offer `uv tool upgrade watercolor`. Carrying on after a command is cut short needs 0.5.2 or later: on an older version a `paint` killed part-way leaves the painting refusing every later command, so upgrade before painting anything that matters. Water showing as light in the picture needs 0.6.0 or later: on an older version a wet wash and a dry one look almost alike. The lit rim of a pool that stands proud needs 0.7.0. Masking fluid (`mask`, `unmask`) needs 0.8.0. The pen and its inks, fixative (`fix`), hot-press and rough paper (`--support`), a printed ground and the paints that must be named in `--palette` need 0.10.0. Paint laid over dried paint as a new layer, the covering paints and a transparent `hansa_yellow` need 0.11.0; on an older version a light laid over a dark mixes into it and greys. Coloured pencil and pastel (`draw`) and pencil after paint (`--pencil-after-paint`) need 0.12.0. A painting takes as many strokes as it needs from 0.13.0; on an older version `new` sets a budget of 150 strokes that cannot be raised afterwards, so give `--stroke-budget` a figure well above what the picture could need.
+
+From 0.14.0 each sheet dimension can be up to 4096 pixels. On large sheets choose the palette carefully. Each extra pigment adds to the memory and time needed for every stroke. Brush sizes are in pixels, so rehearse the largest marks at their intended scale.
 
 A painting is just a directory, so it can live anywhere; `paintings/` in the current directory is the usual place. The brush guide with a chart of every mark is `docs/brushes.md` in the repository.
 

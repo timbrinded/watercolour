@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from watercolor.cli import main
+from watercolor.cli import _parser, main
 from watercolor.session import Configuration, RuleViolation, Session
 
 STROKE = [
@@ -63,6 +63,21 @@ def test_a_painting_started_without_a_stroke_budget_has_no_limit(tmp_path: Path)
     assert session.strokes_used == 12
     assert session.report()["stroke_budget"] is None
     assert Session(session.directory).configuration.stroke_budget is None
+
+
+@pytest.mark.parametrize(("width", "height"), [(128, 4096), (4096, 128), (4096, 4096)])
+def test_sheet_dimensions_are_independent(width: int, height: int) -> None:
+    args = _parser().parse_args(["new", "paper", "--prompt", "test", "--size", str(width), "--height", str(height)])
+    assert (args.size, args.height) == (width, height)
+
+
+@pytest.mark.parametrize("flag", ["--size", "--height"])
+@pytest.mark.parametrize("pixels", ["127", "4097"])
+def test_dimensions_outside_the_range_are_refused(flag: str, pixels: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        _parser().parse_args(["new", "paper", "--prompt", "test", flag, pixels])
+    assert error.value.code == 2
+    assert f"{flag}: expected 128..4096 pixels, got {pixels}" in capsys.readouterr().err
 
 
 def test_the_command_starts_a_painting_without_a_stroke_budget_unless_one_is_given(

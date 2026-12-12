@@ -48,6 +48,8 @@ A painting lives in a directory. It is started once, painted in passes, looked a
 watercolor new paintings/first --prompt "A tree on a hill at dusk" --size 512 --height 360
 ```
 
+`--size` sets the width in pixels and `--height` defaults to the width. Each dimension can be 128 to 4096 pixels. Doubling both dimensions quadruples the number of pixels the simulator processes and saves. Use a small palette on large sheets to reduce memory use.
+
 Without `--palette` a painting has thirteen paints. Eight more are on a painting only when `--palette` names them: `phthalo_blue`, `phthalo_turquoise` and `dioxazine_violet` (transparent and staining), `viridian` (a green that lifts), `fluorescent_pink` and `fluorescent_yellow` (neon colour), and the pen's inks `carbon_ink` and `soluble_ink`.
 
 The sheet is cold-press paper unless `--support hot_press` or `--support rough` is given, and `--ground <image>` prints an image on it before any paint. The skill's [actions reference](.claude/skills/paint-watercolour/references/actions.md) lists every option of `new`.
