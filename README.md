@@ -16,7 +16,7 @@ You need Linux or macOS, Python 3.13 or newer, [uv](https://docs.astral.sh/uv/),
 uv tool install git+https://github.com/timbrinded/watercolour
 ```
 
-That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.10.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
+That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.15.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
 
 To try it once without installing anything:
 
@@ -125,8 +125,9 @@ The painting is saved as each action ends and every few seconds through a long w
 
 ## The engine
 
-The model follows Curtis et al., "Computer-Generated Watercolor" (1997): surface water carrying suspended pigment, pigment deposited on the paper, and water held within the paper. Surface flow is a thin-film equation whose mobility is the cube of the depth, as lubrication theory gives for a film on paper it does not slip on: a deep pool runs freely while a thin film barely moves.
+The model follows Curtis et al., "Computer-Generated Watercolor" (1997). It tracks surface water carrying suspended pigment, pigment deposited on the paper, and water held within the paper. A thin-film equation levels the wash with a mobility proportional to the cube of the depth. In standing water a shallow-water solver also tracks the displacement of the surface and the momentum of the current.
 
+- **A brush stirs the pool.** A dab sends a wave out through the wash. A moving brush draws earlier colours along with it, and water flows back around the sides. The current carries paint after the brush lifts, even across separate passes. Thick paint and the drag of the paper slow it down as the film thins.
 - **Water and pigment are separate.** Pigment is carried by the water, diffuses through it, settles and can be lifted again, unless the paper under it has been fixed or it lies two layers down under covering paint.
 - **Wet edges** hold on dry paper until the water behind them is deep enough, and advance unevenly because the paper's sizing is uneven.
 - **Drying** carries pigment to the edge of a wash, which dries darker than its middle; water dropped into a damp wash leaves a bloom.
@@ -145,17 +146,32 @@ Sheets of the same size can be advanced together on one graphics card (`watercol
 
 ## Wet in wet
 
+![Blue entering a pool of rose and yellow. The colours curl round each other after the brush lifts.](docs/images/pool_current.webp)
+
+Watch the blue and rose after the brush lifts and the circle disappears. To repeat this seven-stroke study on a fresh sheet, run the commands below. Three strokes of clear water form a pool. Yellow, rose and blue go in one after another, then a clean round turns through them.
+
+```bash
+uv run watercolor new paintings/pool_study --size 320 --seed 6 --no-scrap \
+  --palette phthalo_blue,phthalo_turquoise,quinacridone_rose,hansa_yellow --prompt "Wet-in-wet study of a current in a pool"
+uv run watercolor paint paintings/pool_study trials/pool_current.json
+uv run watercolor finish paintings/pool_study
+```
+
+The pass ends with a six-second `wait`. `paint` saves the wet view and `finish` writes the dry painting and `timelapse.mp4`. The recording samples fast currents every tenth of a simulated second before speeding through the rest of drying.
+
+In your own painting, lay the next colour while there is standing water. Use a short `wait` to let a curl travel before touching in another colour. Time on the sheet pauses between commands. From 0.15.0 the current resumes with the next pass. Older saved sheets open with their existing water and paint at rest.
+
 ![A granulating blue charged into a deep wet yellow wash](docs/images/charged_wash.png) ![A leaf painted as a variegated wash, with lifted veins](docs/images/variegated_leaf.png)
 
 Both are engine trials (`charged_wash` and `variegated_leaf`). On the left, strong blue paint on a brush drained to about 0.6 is touched into a deep yellow wash and left alone. On the right, a leaf is laid in a pale wash, each colour is laid over its own part of it so that colour meets colour, stronger touches follow as the film thins, and the veins are lifted with a drained brush once it has nearly gone.
 
 ![One charge repeated as the film on a wash thins from deep to none](docs/images/charging_by_wetness.png)
 
-How far a charge spreads, how soft its edge is and whether it blooms all follow from the depth of the film when the brush lands.
+The film under the stroke, the load in the brush and the speed of the sweep all affect how a charge travels. A still touch can spread in place while a sweep carries colour beyond its tip.
 
 ![Six ways of blending, each on its own patch](docs/images/blending_methods.png)
 
-The method for each of these is written up for a painting model in [the skill's wet-in-wet reference](.claude/skills/paint-watercolour/references/wet-in-wet.md).
+The [wet-in-wet guide](.claude/skills/paint-watercolour/references/wet-in-wet.md) includes a [five-stroke exercise](.claude/skills/paint-watercolour/references/wet-join.json) and [wet and dry comparisons](.claude/skills/paint-watercolour/references/figures/wet-joins.png). Let the colours just touch for a quiet gradient. Cross the join once to pull one colour through the other. Repeated passes along the join can lift a pale seam.
 
 ## Trials and tests
 
@@ -196,7 +212,7 @@ uv run python trials/lighthouse_painting.py paintings/lighthouse
 - Pigment optical values for most paints are recalled from the Curtis paper and have not been checked against it; the rest are estimated from the colour of the paint.
 - The fluorescent paints are clean, bright colour and nothing more: they do not glow, answer to ultraviolet light or fade, and they are never lighter than the paper.
 - Flow strengths, drying times, brush drag and granulation are set by eye, not calibrated against filmed painting. Depths of film and the fullness of the brush are in the engine's own units.
-- Only the law of the surface flow comes from physics, and it shows only at the scale of a pool on dry paper, where a ripple levels and a band runs down a tilted sheet at the rates the cube of the depth gives. Over a few pixels the damped surface tension sets how fast a ripple levels, nearer the square of the depth; on damp paper the paper's own wicking and pull decide it; and a film lying within the grain is not modelled by its depth at all. Depths are not tied to micrometres, so the rates themselves are still set by eye.
+- The current is averaged over the depth of the water. It can turn in the plane of the sheet but cannot resolve separate currents above and below one another. The cubic mobility law describes slow levelling at the scale of a pool on dry paper. At small scales surface tension, wicking and the grain also affect the rate.
 - Wet-in-wet blends come out more even in width and in value than a painter's. A granulating paint dries as dark dots of one size, where real paint clumps at several scales and leaves pale flecks of paper inside dense colour. Reviewers comparing the two wet-in-wet trials with real paintings of the same effects rated them mostly, not fully, alike.
 - There is no spatter tool.
 - Hot press and rough are set by eye from painters' descriptions of the papers, not measured against them, and the skill's strength bands and timings were measured on cold press.

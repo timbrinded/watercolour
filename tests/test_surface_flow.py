@@ -4,16 +4,100 @@ import dataclasses
 import math
 import statistics
 
+import pytest
 import torch
 
 from watercolor.paper import generate_paper
 from watercolor.pigments import PIGMENTS
-from watercolor.simulation import Sheet, SheetBatch, SimulationParameters
+from watercolor.simulation import SHINE_DEPTH, Sheet, SheetBatch, SimulationParameters
+from watercolor.studio import Studio
 
 # The film neither evaporates nor soaks away, so only its flow changes it.
 STILL = dataclasses.replace(
     SimulationParameters(), evaporation_rate=0.0, absorption_rate=0.0, paper_evaporation_rate=0.0
 )
+
+
+def pool() -> tuple[Sheet, Studio]:
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    palette = ["quinacridone_rose", "phthalo_turquoise", "cobalt_blue"]
+    sheet = Sheet(generate_paper(96, 128, 3, device), [PIGMENTS[name] for name in palette], STILL)
+    sheet.water[6:90, 6:122] = 1.0
+    return sheet, Studio({"painting": sheet}, palette)
+
+
+def centres(sheet: Sheet) -> torch.Tensor:
+    paint = sheet.suspended + sheet.deposited
+    return (paint * sheet._xs).sum((1, 2)) / paint.sum((1, 2)).clamp(min=1e-9)
+
+
+def test_a_small_wave_travels_at_the_shallow_water_speed() -> None:
+    """A ridge splits into two waves. Quadrupling the free depth doubles their speed."""
+    # Isolate the disturbance from drag, slow levelling and the relief of the paper.
+    parameters = dataclasses.replace(STILL, bottom_drag=0.0, flow_rate=0.0)
+    for depth in (0.25, 1.0):
+        sheet, _ = pool()
+        sheet.parameters = parameters
+        middle = sheet.width // 2
+        sheet.displacement.copy_(0.004 * torch.exp(-0.5 * ((sheet._xs - middle) / 3) ** 2))
+        sheet.water.copy_(SHINE_DEPTH + depth + sheet.displacement)
+        sheet.advance(1.0)
+        profile = sheet.water.mean(dim=0)
+        distance = parameters.wave_speed * math.sqrt(depth)
+        assert abs(int(profile[:middle].argmax()) - (middle - distance)) <= 1
+        assert abs(int(profile[middle:].argmax()) - distance) <= 1
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_a_sweep_leaves_a_current_with_a_return_flow(direction: int) -> None:
+    """Rose in the brush's path and turquoise well outside it move in opposite directions after lift-off."""
+    sheet, studio = pool()
+    sheet.suspended[0, 45:52, 61:68] = 0.65
+    sheet.suspended[1, 27:34, 61:68] = 0.65
+    sheet._used.update((0, 1))
+    studio.load_brush("round", 9, {"cobalt_blue": 1.4}, 1.0)
+    path = [[28, 48, 0.9], [100, 48, 0.9]]
+    studio.stroke("painting", path[::direction], 120, smooth=False)
+    before = centres(sheet)
+    water = sheet.water.sum()
+    paint = (sheet.suspended + sheet.deposited).sum((1, 2))
+    studio.wait(3)
+    rose, turquoise, blue = direction * (centres(sheet) - before)
+    assert rose > 5 and blue > 4 and turquoise < -1
+    torch.testing.assert_close(sheet.water.sum(), water)
+    torch.testing.assert_close((sheet.suspended + sheet.deposited).sum((1, 2)), paint)
+    assert sheet.water.min() >= 0 and sheet.suspended.min() >= 0
+
+
+def test_a_dab_sends_water_out_and_back_beyond_the_hairs() -> None:
+    """An isolated spot to the left of the dab moves away first, then back as the surface recovers."""
+    sheet, studio = pool()
+    sheet.suspended[0, 45:52, 40:47] = 0.65
+    sheet._used.add(0)
+    studio.load_brush("round", 13, {"cobalt_blue": 1.4}, 1.0)
+    studio.stroke("painting", [[64, 48, 0.95]], 100, smooth=False)
+    before = centres(sheet)[0]
+    studio.wait(0.7)
+    outside = centres(sheet)[0]
+    assert outside < before - 0.6
+    studio.wait(2.3)
+    assert centres(sheet)[0] > outside + 0.3
+
+
+def test_a_current_stops_at_a_mask_and_dies_with_the_film() -> None:
+    sheet, studio = pool()
+    sheet.mask[:, 64] = 1.0
+    sheet.water[:, 64] = 0.0
+    studio.load_brush("round", 8, {"cobalt_blue": 1.4}, 1.0)
+    studio.stroke("painting", [[22, 48], [54, 48]], 110, smooth=False)
+    assert sheet.has_current()
+    studio.wait(1)
+    assert not sheet.momentum[..., 64:].any() and not sheet.displacement[:, 64:].any()
+    assert not sheet.water[:, 64].any() and not sheet.suspended[..., 64:].any()
+    sheet.parameters = dataclasses.replace(STILL, evaporation_rate=5.0)
+    studio.dry()
+    assert not sheet.momentum.any() and not sheet.displacement.any()
+    assert not sheet.suspended.any() and sheet.deposited.sum() > 0
 
 
 def test_a_ripple_levels_at_a_rate_that_goes_as_the_cube_of_the_film_depth() -> None:
