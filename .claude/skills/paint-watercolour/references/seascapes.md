@@ -17,10 +17,11 @@ the stern lights.
 1. **Place the hollow, the lip and the impact.** Look up from the trough and let a swell hide part of the
    distance. Set the hull on the slope of the water. Decide which end rises clear and which goes under.
    Leave enough of a mast, a stern or a working figure against the light to tell what is at risk.
-2. **Paint the weather through the gap.** For the turning movement of a Turner storm, carry the sweep of
-   the cloud into the wave while the washes still meet. Lose the horizon in rain where they join. Group
-   the strongest lights around the collision. A small patch of warm canvas against the dark can carry
-   more light than a sky full of separate breaks.
+2. **Keep the light that tells the time of day.** At dawn a low opening can light one slope of water,
+   showing where the boat is trying to go. Let rain swallow the horizon elsewhere. For the turning
+   movement of a Turner storm, lead the eye from cloud to crest through changes of light. In a small
+   study we gave both the same curve and flecked edge. The cloud looked like a second wave enclosing
+   the mast. Keep a broad, soft passage of sky beside the torn edge of the breaker.
 3. **Give the wave a body before adding foam.** Turn a broad middle tone up from the trough. Keep a pocket
    of deep colour under the overhang and a thinner, lighter passage where the sun shines through the lip.
    Let the next swell cut across the first or die away. Regular dark stripes make the waves look like steps.
