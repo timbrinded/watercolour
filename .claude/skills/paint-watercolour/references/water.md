@@ -1,9 +1,8 @@
 # Water: sea, surf, foam and wet sand
 
-Read this before painting open water, waves breaking on a shore, foam, spray or a wet beach, whether from an idea or
-from a photograph. Each passage of a beach needs its own method: the one that painted the sand well made the sea
-muddy, and the one that painted the sea well lost the foam. This file says which method to use for which passage,
-in what order, and what failed.
+For an original sea or harbour scene, start with [Seascapes](seascapes.md). This reference covers beach
+passages and measured copies of surf. The method that painted the sand well made the sea muddy, and the
+one that painted the sea well lost the foam.
 
 It was worked out on three beach paintings and about twenty rehearsal sheets (harness 0.7.1): one from an idea
 (waves lapping on a calm beach, with lace foam), and two copies of a photograph of surf breaking on salmon-pink sand,
@@ -21,7 +20,7 @@ subject and one palette; take the methods as settled and check the numbers on a 
 | A mass of breaking foam | Crisp measured layers with the whites kept as paper | `scripts/crisp_layers.py` |
 | Lace: separate strands of foam on water | Negative painting, each stroke sized to its distance from the nearest foam | Below |
 | Whites a single wash must cross (0.8.0; fine ones 0.10.0) | Masking fluid; not needed with the crisp layers | `scripts/mask_lights.py` |
-| Spray and streaks narrower than about 2 pixels in radius | Kept as paper by the layers round them, or on 0.10.0 masked first | No method puts them back afterwards |
+| Fine spray and streaks | Mask for paper white. For a softer glint over dry paint use `opaque_white` from 0.11.0 | [Body colour](body-colour.md) |
 | Reflections in wet sand | Not reached | Leave a smooth sheen gradient |
 
 Order on the sheet: sand; sea base wash; troughs; wave face; foam layers; then any glaze over the sand. Lay the

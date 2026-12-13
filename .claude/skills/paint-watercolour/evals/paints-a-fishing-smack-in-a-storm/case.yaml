@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: paints-a-fishing-smack-in-a-storm
+expected_outcome: |
+  A fishing boat in danger in moving water. It should be possible to tell which way the boat
+  is pitching and where the sea is breaking. The sky and water together carry the storm and
+  the first light of day.
