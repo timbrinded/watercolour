@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -72,37 +73,38 @@ def test_a_sparse_painting_resumes_with_every_bit_of_both_sheets(tmp_path: Path)
 
 
 def test_a_dense_checkpoint_can_be_continued_and_reopened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    actions = [{"action": "wait", "seconds": 0.3}, STROKE[0]]
     with monkeypatch.context() as old:
         old.setattr("watercolor.session._pack", torch.Tensor.cpu)
         original = new_session(tmp_path)
         original.paint(STROKE)
+        old.setattr(original.studio, "load_brush", Mock(side_effect=KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            original.paint(actions)
     resumed = Session(original.directory)
     assert resumed.studio.brush == original.studio.brush
-    original.studio.sheets["painting"].advance(0.3)
-    resumed.paint([{"action": "wait", "seconds": 0.3}])
+    assert resumed.paint(actions) == 1
+    # A legacy reader only knows the brush saved with the sheet.
+    checkpoint = torch.load(original.directory / "state.pt", weights_only=True)
+    assert checkpoint["loads"] == 2
     reopened = Session(original.directory)
+    assert reopened.studio.brush == resumed.studio.brush
     expected = original.studio.sheets["painting"].state()
     actual = reopened.studio.sheets["painting"].state()
     for name, field in expected.items():
         assert torch.equal(actual[name], field), name
 
 
-def test_reloading_without_rinsing_survives_an_interrupted_pass(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_reloading_without_rinsing_survives_an_interrupted_pass(tmp_path: Path) -> None:
     top_up = STROKE[0] | {"rinse": False, "water": 0.35, "pigments": {}}
-    actions = [top_up, top_up, {"action": "stroke", "path": [[40, 40], [60, 65]]}]
+    actions = [top_up, top_up, {"action": "wait", "seconds": 0.1}, STROKE[1]]
     whole = new_session(tmp_path / "whole")
     whole.paint(STROKE)
     whole.paint(actions)
 
     cut = new_session(tmp_path / "cut")
     cut.paint(STROKE)
-
-    def interrupt_after_loading(*args: object) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(cut.studio, "stroke", interrupt_after_loading)
+    cut_short_while_waiting(cut, spans_saved=0)
     with pytest.raises(KeyboardInterrupt):
         cut.paint(actions)
     resumed = Session(cut.directory)

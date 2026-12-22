@@ -1,13 +1,11 @@
 """A painting kept on disk between commands, with an append-only record of every action.
 
-There is no operation that removes or reverses an action. Each log entry carries
-the hash of the entry before it, and each action records a digest of the state
-saved after it, so a state file that does not follow from the log is refused.
+Each log entry carries the hash of the preceding entry. Each action records the
+digest of its sheet checkpoint. An action that only reloads the brush can reuse
+that checkpoint and record the new brush in the log.
 
-The state is saved as each action ends and at intervals through a long wait. A
-command that is killed part-way therefore loses only the action it was in the
-middle of: the next command finds the painting as the last save left it, and the
-same pass given again carries on from where it stopped.
+Actions are saved as they end, with additional saves during long waits. A pass
+interrupted before its last action resumes from the last save when given again.
 """
 
 import hashlib
@@ -229,14 +227,15 @@ class Session:
         with (self.directory / "log.jsonl").open("a") as log:
             log.write(json.dumps(entry) + "\n")
 
-    def _checkpoint(self, body: dict | None = None) -> None:
+    def _checkpoint(self, body: dict | None = None, *, reuse_sheet: bool = False) -> None:
         """Save the painting as it stands, and record what led to it with the digest of what was saved."""
         studio = self.studio
+        entry = body or {"action": "checkpoint"}
         brush = {"brush": asdict(studio.brush) if studio.brush else None, "loads": studio.loads}
-        if body and body["action"] == "load" and "state" in self.entries[-1]:
+        if reuse_sheet:
             # Loading moves no paint and advances no clock. Keep the preceding
             # sheet checkpoint and record the new brush in the hash chain.
-            self._append(body | brush | {"state": self.entries[-1]["state"]})
+            self._append(entry | brush | {"state": self.entries[-1]["state"]})
             self._saved_at = time.monotonic()
             return
         state = {
@@ -254,7 +253,7 @@ class Session:
         # The new state takes the place of the old only once the log records it, so a command
         # killed at any point here leaves a log and a state that the next command can reconcile.
         torch.save(state, self._pending_path)
-        self._append((body or {"action": "checkpoint"}) | {"state": _file_digest(self._pending_path)})
+        self._append(entry | {"state": _file_digest(self._pending_path)})
         self._pending_path.replace(self._state_path)
         self._saved_at = time.monotonic()
 
@@ -469,8 +468,12 @@ class Session:
             self._validate(actions)
             self._append({"action": "pass", "actions": len(actions), "digest": digest})
             completed, waited = None, 0.0
-        for action in actions[completed or 0 :]:
+        for index, action in enumerate(actions[completed or 0 :]):
             self._perform(action, waited)
+            # The first action may resume an older checkpoint. Its reader
+            # would silently use the old brush if we saved only to the log.
+            kind = action["action"]
+            self._checkpoint({"action": kind, "detail": action}, reuse_sheet=index > 0 and kind == "load")
             waited = 0.0
         return completed
 
@@ -546,7 +549,6 @@ class Session:
         if kind in BUDGETED_ACTIONS and sheet == "painting":
             self.strokes_used += 1
             self.paint_applied = self.paint_applied or kind in TOUCHING_ACTIONS
-        self._checkpoint({"action": kind, "detail": action})
 
     def look(
         self,
