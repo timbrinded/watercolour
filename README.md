@@ -117,7 +117,7 @@ Water that stands proud of the sheet, such as a pool dabbed onto dry paper, also
 
 Run `watercolor status paintings/first` before retrying a command. A pass can finish painting before the command returns its inspection image. Repeating a completed pass lays every stroke down again.
 
-- If `interrupted_pass` describes the pass you were running, repeat `paint` with the same actions file. It resumes at the last save. A changed pass starts at its first action on the sheet as it stands.
+- If `interrupted_pass` describes the pass you were running, repeat `paint` with the original actions file. It resumes at the last save. A changed pass starts at its first action on the sheet as it stands. Even changing `22` to `22.0` counts as a change.
 - If `interrupted_pass` is absent, check the sheet and `log.jsonl` before sending any actions again.
 - If `finish` was interrupted, repeat it only if `finished` is false.
 
@@ -219,17 +219,17 @@ uv run python trials/lighthouse_painting.py paintings/lighthouse
 
 ## Rendering time
 
-These are complete runs from a blank sheet through PNG and time-lapse export on Linux with PyTorch 2.15.0. They include startup, compilation, every stroke, drying, inspection images and saves. The comparison used the same inputs with the [previous engine](https://github.com/timbrinded/watercolour/commit/966244fb4f99277f355f57e59afd67f3f104e882) and with acceleration enabled.
+These are complete runs from a blank sheet through PNG and time-lapse export on Linux with PyTorch 2.15.0. Each time is one run including startup, compilation, every stroke, drying, inspection images and saves. The comparison used the same inputs with the [previous engine](https://github.com/timbrinded/watercolour/commit/966244fb4f99277f355f57e59afd67f3f104e882) and with acceleration enabled.
 
 | Painting | Previous | Accelerated | Speedup | Final checkpoint |
 | --- | ---: | ---: | ---: | ---: |
-| Lighthouse, 768 × 544, RTX 3080 | 19m 19s | 3m 09s | 6.13× | 108 → 17 MB |
-| [Cross Sea](trials/seascapes.md), 2160 × 1350, RTX 3080 | 50m 54s | 12m 46s | 3.98× | 379 → 120 MB |
-| Cross Sea study, 288 × 180, CPU | 5m 18s | 1m 20s | 4.00× | 6.75 → 2.32 MB |
+| Lighthouse, 768 × 544, RTX 3080 | 19m 19s | 3m 16s | 5.93× | 108 → 17 MB |
+| [Cross Sea](trials/seascapes.md), 2160 × 1350, RTX 3080 | 50m 54s | 12m 49s | 3.97× | 379 → 120 MB |
+| Cross Sea study, 288 × 180, CPU | 5m 18s | 1m 20s | 3.97× | 6.75 → 2.32 MB |
 
-The lighthouse used one process. Cross Sea used a fresh command for each of its six passes. The CPU study used `--scale 0.13333333333333333` and three cores of an i7-10700K. Each run matched its baseline byte for byte in every saved simulation field, inspection image, recorded JPEG, final PNG and MP4. Timing depends on the sheet, the area kept wet, the palette and the number of strokes.
+The lighthouse used one process. Cross Sea used a fresh command for each of its six passes. The CPU study used `--scale 0.13333333333333333` and three cores of an i7-10700K. Each run matched its baseline byte for byte in every saved simulation field, inspection image, recorded JPEG, final PNG and MP4. Timing depends on the area kept wet, the palette and the number of strokes. Single frames on small wet sheets can gain less than 3×.
 
-Rendering the seven finished [Sea States](trials/seascapes.md) sheets was 4.38× to 4.59× faster on the RTX 3080 and 3.35× to 3.56× faster on the same three CPU cores. Peak GPU memory above the loaded sheet fell by 53%. These ratios compare median times for `render` after warm-up, with 20 synchronised calls per sheet on CUDA and 12 on CPU. Each device matched its previous floating-point result exactly.
+Rendering the seven finished [Sea States](trials/seascapes.md) sheets was 4.50× to 4.69× faster on the RTX 3080 and 3.28× to 3.43× faster on the same three CPU cores. Peak GPU memory above the loaded sheet fell by 53–54%. These ratios compare median times for `render` after warm-up, with 20 synchronised calls per sheet on CUDA and 12 on CPU. Each device matched its previous floating-point result exactly.
 
 ## Known limits
 
