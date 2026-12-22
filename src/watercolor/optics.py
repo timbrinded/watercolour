@@ -3,6 +3,8 @@
 The picture uses it to show the paint, and the sheet uses it to keep the colour of paint that dries under a new layer.
 """
 
+from dataclasses import dataclass
+
 import torch
 import torch.nn.functional as F
 from torch import Tensor
@@ -59,17 +61,14 @@ def _convolve(layers: Tensor, shares: tuple[float, float, float]) -> Tensor:
     return F.conv2d(F.pad(layers, (1, 1, 0, 0), mode="replicate"), weights.reshape(1, 1, 1, 3))[:, 0]
 
 
-def edge_blend(layers: Tensor, crisp: Tensor | None, strength: float = 1.0, suspended: Tensor | None = None) -> Tensor:
-    """Share each cell of every layer, shape (N, H, W), with its neighbours by EDGE_BLEND, except across a face
-    between a crisp cell and one that is not: a crisp mark keeps its paint and takes none from beside it.
+def edge_blend(layers: Tensor, crisp: Tensor) -> Tensor:
+    """Share paint with neighbouring cells except across the boundary of a crisp mark."""
+    return _edge_blend(layers, crisp if crisp.any() else None)
 
-    Along the rows and then the columns, each open face passes the neighbour's share of the difference between its two
-    cells. That is the separable blend itself, whose replicated border is a face with nothing passing across it.
-    """
+
+def _edge_blend(layers: Tensor, crisp: Tensor | None, strength: float = 1.0, suspended: Tensor | None = None) -> Tensor:
     # Combine the two top pigment fields and tint them in the first pass,
     # avoiding two more full-sheet temporaries for every colour in the palette.
-    if crisp is not None and not bool(crisp.any()):
-        crisp = None
     if (mixed := _blend(layers, EDGE_BLEND, crisp, strength, suspended)) is not None:
         return mixed
     if suspended is not None:
@@ -78,6 +77,8 @@ def edge_blend(layers: Tensor, crisp: Tensor | None, strength: float = 1.0, susp
         layers = strength * layers
     if crisp is None:
         return _convolve(layers, EDGE_BLEND)
+    # An open face passes a share of the difference between the two cells.
+    # A boundary between a crisp cell and its neighbour passes nothing.
     share = EDGE_BLEND[0]
     passed = share * (layers[..., :-1, :] - layers[..., 1:, :]) * (crisp[:-1, :] == crisp[1:, :])
     layers = layers - F.pad(passed, (0, 0, 0, 1)) + F.pad(passed, (0, 0, 1, 0))
@@ -85,15 +86,28 @@ def edge_blend(layers: Tensor, crisp: Tensor | None, strength: float = 1.0, susp
     return layers - F.pad(passed, (0, 1)) + F.pad(passed, (1, 0))
 
 
-def layer(
-    pigment: Tensor, absorption: Tensor, scattering: Tensor, crisp: Tensor | None, suspended: Tensor | None = None
-) -> tuple[Tensor, Tensor]:
-    """Reflectance and transmittance of a layer of paint, shape (P, H, W), by Kubelka and Munk, each (3, H, W)."""
-    # Paint does not stop dead at the boundary of a cell. Each cell shares a little with its
-    # neighbours, which turns the stepped outline of the grid into the smooth edge of a wash.
-    # The edge of a crisp mark, a pen line or paper kept white by masking fluid, is not shared.
-    amount = edge_blend(pigment, crisp, TINTING_STRENGTH, suspended)
-    return layer_of(torch.einsum("phw,pc->chw", amount, absorption), torch.einsum("phw,pc->chw", amount, scattering))
+@dataclass(frozen=True)
+class PaintLayers:
+    """Optical properties shared by all layers in a region. A smooth region has no edge mask."""
+
+    absorption: Tensor
+    scattering: Tensor
+    crisp: Tensor | None
+
+    def layer(self, pigment: Tensor, suspended: Tensor | None = None) -> tuple[Tensor, Tensor]:
+        """Reflectance and transmittance of a pigment layer, each with shape (3, H, W)."""
+        amount = _edge_blend(pigment, self.crisp, TINTING_STRENGTH, suspended)
+        return layer_of(
+            torch.einsum("phw,pc->chw", amount, self.absorption), torch.einsum("phw,pc->chw", amount, self.scattering)
+        )
+
+    def over(self, pigment: Tensor, background: Tensor, suspended: Tensor | None = None) -> Tensor:
+        return lay_over(*self.layer(pigment, suspended), background)
+
+
+def layer(pigment: Tensor, absorption: Tensor, scattering: Tensor, crisp: Tensor) -> tuple[Tensor, Tensor]:
+    """Reflectance and transmittance of a layer, with the edge mask cropped to the same region."""
+    return PaintLayers(absorption, scattering, crisp if crisp.any() else None).layer(pigment)
 
 
 def _packed(first: Tensor, *others: Tensor) -> accelerator.Kernels | None:
@@ -143,13 +157,6 @@ def under(reflectance: Tensor, transmittance: Tensor, colour: Tensor) -> Tensor:
     return excess / (transmittance**2 + reflectance * excess)
 
 
-def over(
-    pigment: Tensor,
-    absorption: Tensor,
-    scattering: Tensor,
-    background: Tensor,
-    crisp: Tensor | None,
-    suspended: Tensor | None = None,
-) -> Tensor:
+def over(pigment: Tensor, absorption: Tensor, scattering: Tensor, background: Tensor, crisp: Tensor) -> Tensor:
     """Colour of a layer of paint, shape (P, H, W), over a background, by Kubelka and Munk."""
-    return lay_over(*layer(pigment, absorption, scattering, crisp, suspended), background)
+    return lay_over(*layer(pigment, absorption, scattering, crisp), background)

@@ -1,4 +1,4 @@
-// Cell and face operations for simulation.py and optics.py. Each call reads
+// Cell and face operations for flow, optics and rendering. Each call reads
 // neighbours from a completed pass. Only the owning cell writes a result.
 // Preserve Torch's float32 operation order. Contractions are disabled except
 // for explicit fmaf in the convolutions.
@@ -120,7 +120,7 @@ KERNEL void water_flux(int count, int height, int width, const float *water, con
 #ifdef __CUDACC__
         float free = clamp((depth - minimum) * stream_divisor, 0.f, 1.f);
 #else
-            float free = clamp((depth - minimum) / stream_divisor, 0.f, 1.f);
+        float free = clamp((depth - minimum) / stream_divisor, 0.f, 1.f);
 #endif
         float spreading = surface_rate * depth * upper(u, v);
         float held = (1.f / upper(spreading, stable)) * stable;
@@ -239,8 +239,8 @@ LOCAL float sediment(float depth, float downhill, float a, float b, float onset,
     return downhill * (downhill > 0.f ? a : b) * freedom * freedom;
 }
 
-// Specialize the two inner loops so that a wash without a current reads
-// neither the wave flux nor the extra slope samples.
+// Specialize outside the face loop. Branching per face prevents the CPU
+// compiler from vectorizing the slope calculation in moving water.
 template <bool Moving> struct Current {
     static constexpr bool enabled = Moving;
 };
