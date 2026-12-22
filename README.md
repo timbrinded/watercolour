@@ -18,7 +18,7 @@ For faster washes and colour mixing the engine compiles a small set of kernels o
 uv tool install git+https://github.com/timbrinded/watercolour
 ```
 
-That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.15.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
+That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.16.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
 
 To try it once without installing anything:
 
@@ -115,9 +115,15 @@ Water that stands proud of the sheet, such as a pool dabbed onto dry paper, also
 
 ### When a command is cut short
 
-The painting is saved as each action ends and every few seconds through a long wait. A `paint` or `finish` that is killed part-way, by a tool's timeout for instance, loses only the action it was in the middle of, and the painting stays usable. `status` reports how far the pass got under `interrupted_pass`. The same `paint` command given again carries on from where it stopped, without repeating the actions already on the sheet. A pass that differs in any way starts from its first action.
+Run `watercolor status paintings/first` before retrying a command. A pass can finish painting before the command returns its inspection image. Repeating a completed pass lays every stroke down again.
 
-Keep the whole painting directory together. Saves omit empty blocks of the sheet. A brush reload within a pass can reuse the previous sheet and save the new brush in the action log. Older paintings open here, but once saved in the compact format they need this engine or newer to continue.
+- If `interrupted_pass` describes the pass you were running, repeat `paint` with the same actions file. It resumes at the last save. A changed pass starts at its first action on the sheet as it stands.
+- If `interrupted_pass` is absent, check the sheet and `log.jsonl` before sending any actions again.
+- If `finish` was interrupted, repeat it only if `finished` is false.
+
+The engine saves after each action. During a long wait it checks between spans and saves once at least ten seconds of computation have elapsed since the last save.
+
+Keep the whole painting directory together. The engine can omit empty blocks from a sheet checkpoint and save the latest brush mix in the action log. You can continue older paintings in 0.16.0. Once saved in the compact format, a painting requires `watercolor` 0.16.0 or newer, even when no compiler is available.
 
 ### Rules the harness enforces
 
