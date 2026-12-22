@@ -46,6 +46,7 @@ TOUCHING_ACTIONS = ("stroke", "blot", "pen")  # these put paint on the sheet or 
 BUDGETED_ACTIONS = (*TOUCHING_ACTIONS, "mask", "unmask", "fix", "draw")
 SHEET_ACTIONS = ("stroke", "blot", "pencil", "erase", "tilt", "mask", "unmask", "pen", "fix", "draw")
 SAVE_INTERVAL = 10.0  # seconds of computing between saves during a long wait
+BLOCK_CELLS = 32  # one index per 128 bytes of float32 paint in a broad wash
 GROUND_FILE = "ground.png"  # the image printed on the sheet, as resampled to it
 GROUND_PROPORTION_TOLERANCE = 0.02  # share by which a ground image's proportions may differ from the sheet's
 
@@ -86,6 +87,37 @@ class Configuration:
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+type SavedField = Tensor | tuple[torch.Size, Tensor, Tensor]
+
+
+def _pack(field: Tensor) -> SavedField:
+    """Omit all-zero blocks before transferring the sheet to the host."""
+    values = field.flatten()
+    if padding := -values.numel() % BLOCK_CELLS:
+        values = torch.nn.functional.pad(values, (0, padding))
+    blocks = values.view(-1, BLOCK_CELLS)
+    # Test bits so even negative zero and subnormal pigment amounts survive.
+    present = blocks.view(torch.int32).any(1).nonzero().flatten()
+    if present.numel() * (BLOCK_CELLS * field.element_size() + torch.int32.itemsize) >= field.nbytes:
+        return field.cpu()
+    return field.shape, present.int().cpu(), blocks.index_select(0, present).cpu()
+
+
+def _unpack(saved: SavedField) -> Tensor:
+    if isinstance(saved, Tensor):  # dense field, including all older saves
+        return saved
+    shape, indices, blocks = saved
+    width = blocks.size(1)
+    values = blocks.new_zeros(((shape.numel() + width - 1) // width, width))
+    values.index_copy_(0, indices.long(), blocks)
+    return values.flatten()[: shape.numel()].view(shape)
 
 
 def _canonical(value: object) -> bytes:
@@ -200,11 +232,20 @@ class Session:
     def _checkpoint(self, body: dict | None = None) -> None:
         """Save the painting as it stands, and record what led to it with the digest of what was saved."""
         studio = self.studio
+        brush = {"brush": asdict(studio.brush) if studio.brush else None, "loads": studio.loads}
+        if body and body["action"] == "load" and "state" in self.entries[-1]:
+            # Loading moves no paint and advances no clock. Keep the preceding
+            # sheet checkpoint and record the new brush in the hash chain.
+            self._append(body | brush | {"state": self.entries[-1]["state"]})
+            self._saved_at = time.monotonic()
+            return
         state = {
-            "sheets": {name: sheet.state() | {"tilt": list(sheet.tilt)} for name, sheet in studio.sheets.items()},
-            "brush": asdict(studio.brush) if studio.brush else None,
+            "sheets": {
+                name: {key: _pack(getattr(sheet, key)) for key in sheet.STATE_FIELDS} | {"tilt": list(sheet.tilt)}
+                for name, sheet in studio.sheets.items()
+            },
+            **brush,
             "clock": studio.clock,
-            "loads": studio.loads,
             "strokes_used": self.strokes_used,
             "paint_applied": self.paint_applied,
             "sealed": self.sealed,
@@ -213,7 +254,7 @@ class Session:
         # The new state takes the place of the old only once the log records it, so a command
         # killed at any point here leaves a log and a state that the next command can reconcile.
         torch.save(state, self._pending_path)
-        self._append((body or {"action": "checkpoint"}) | {"state": _digest(self._pending_path.read_bytes())})
+        self._append((body or {"action": "checkpoint"}) | {"state": _file_digest(self._pending_path)})
         self._pending_path.replace(self._state_path)
         self._saved_at = time.monotonic()
 
@@ -249,25 +290,28 @@ class Session:
         if not self.entries:
             return
         # Entries after the last recorded save belong to a command that was killed before it saved.
-        recorded = next((entry["state"] for entry in reversed(self.entries) if "state" in entry), None)
+        checkpoint = next((entry for entry in reversed(self.entries) if "state" in entry), {})
+        recorded = checkpoint.get("state")
         pending = self._pending_path
         if pending.exists():
             # A save that the log records but that was not yet put in place is complete; any other is not.
-            if recorded == _digest(pending.read_bytes()):
+            if recorded == _file_digest(pending):
                 pending.replace(self._state_path)
             else:
                 pending.unlink()
-        if recorded != _digest(self._state_path.read_bytes()):
+        if recorded != _file_digest(self._state_path):
             raise RuleViolation("the saved state does not match the last checkpoint in the log")
         state = torch.load(self._state_path, weights_only=True)
         if "frames" in state:
             self._recorder.rewind(state["frames"])
         for name, sheet in self.studio.sheets.items():
-            sheet.load_state(state["sheets"][name])
-            sheet.tilt = tuple(state["sheets"][name]["tilt"])
-        self.studio.brush = Brush(**state["brush"]) if state["brush"] else None
+            saved = state["sheets"][name]
+            sheet.load_state({key: _unpack(saved[key]) for key in sheet.STATE_FIELDS if key in saved})
+            sheet.tilt = tuple(saved["tilt"])
+        held = checkpoint if "brush" in checkpoint else state
+        self.studio.brush = Brush(**held["brush"]) if held["brush"] else None
         self.studio.clock = state["clock"]
-        self.studio.loads = state["loads"]
+        self.studio.loads = held["loads"]
         self.strokes_used = state["strokes_used"]
         self.paint_applied = state["paint_applied"]
         self.sealed = state["sealed"]

@@ -8,6 +8,7 @@ import torch
 from PIL import Image, ImageDraw
 from torch import Tensor
 
+from . import accelerator
 from .optics import blend, over
 from .paper import PAPER_COLOR  # noqa: F401 - kept importable from here, where it was defined before supports
 from .simulation import SHINE_DEPTH, Sheet
@@ -43,11 +44,68 @@ SURFACE_BLEND = (0.25, 0.5, 0.25)  # surface tension evens the film's surface be
 # Water can gather the lamp's light on the paper to at most this many times its strength, or spread it to that
 # share of it. Beyond that the rays cross, and following each ray singly no longer says how bright the paper is.
 GREATEST_GATHERING = 2.0
+# Shares of light lost to saturated paper and to the film above it.
+PAPER_DARKENING = 0.05
+WATER_DARKENING = 0.04
+
+# The lamp is above and to the left. Its rays bend toward the normal in water.
+_REFRACTION = math.asin(math.sin(math.radians(LAMP_ANGLE)) / WATER_REFRACTIVE_INDEX)
+SLANT = math.tan(_REFRACTION) / math.sqrt(2.0)
+BENDING = 1.0 - 1.0 / WATER_REFRACTIVE_INDEX
+# Slope rising toward the lower right that reflects the lamp into the camera.
+MIRROR_SLOPE = math.tan(math.radians(LAMP_ANGLE) / 2.0) / math.sqrt(2.0)
 
 
 def render(sheet: Sheet) -> Tensor:
     """Return the sheet as the camera sees it, as RGB in [0, 1] with shape (3, H, W)."""
-    return (_paint(sheet) * transmitted(sheet) + sheen(sheet)).clamp(0, 1)
+    color, wet = _pigments(sheet)
+    if not wet:
+        return _darken(sheet, color)
+    if (
+        sheet.water.ndim == 2
+        and color.shape == (3, sheet.height, sheet.width)
+        and color.is_contiguous()
+        and min(sheet.height, sheet.width) > 1
+        and (
+            launch := accelerator.for_fields(
+                color, sheet.water, sheet.tooth, sheet.cockle, sheet.capacity, sheet.saturation
+            )
+        )
+    ):
+        return _illuminate(launch, sheet, color)
+    color = _darken(sheet, color)
+    depth, down, across = _surface(sheet)
+    return (color * _transmitted(depth, down, across) + _sheen(sheet, down, across)).clamp(0, 1)
+
+
+def _illuminate(launch: accelerator.Kernels, sheet: Sheet, color: Tensor) -> Tensor:
+    """Compute both gradients together. Only the temporary colour buffer is overwritten."""
+    size = sheet.water.numel(), sheet.height, sheet.width
+    depth = _film_height(sheet)
+    surface = depth + COCKLE_HEIGHT * sheet.cockle
+    grain = GRAIN_HEIGHT * sheet.tooth
+    following = GRAIN_FOLLOWED * torch.exp(-sheet.water / SHINE_DEPTH)
+    down, across, departure = (torch.empty_like(depth) for _ in range(3))
+    fields = depth, surface.contiguous(), grain.contiguous(), following.contiguous(), down, across, departure
+    launch("refract", size, fields, SLANT, BENDING, MIRROR_SLOPE)
+    light = _lamp_strength() * torch.exp(-departure / (2.0 * SURFACE_ROUGHNESS**2)) * _covered(sheet)
+    shading = (
+        down,
+        across,
+        light.contiguous(),
+        sheet.water.contiguous(),
+        sheet.saturation.contiguous(),
+        sheet.capacity.contiguous(),
+        color,
+    )
+    launch("illuminate", size, shading, 1.0 / GREATEST_GATHERING, PAPER_DARKENING, WATER_DARKENING)
+    return color
+
+
+def _surface(sheet: Sheet) -> tuple[Tensor, Tensor, Tensor]:
+    depth = _film_height(sheet)
+    down, across = torch.gradient(depth + COCKLE_HEIGHT * sheet.cockle)
+    return depth, down, across
 
 
 def transmitted(sheet: Sheet) -> Tensor:
@@ -63,14 +121,11 @@ def transmitted(sheet: Sheet) -> Tensor:
     below its entry; the paper is brighter where the landings crowd together and darker where they
     part.
     """
-    depth = _film_height(sheet)
-    down, across = torch.gradient(depth + COCKLE_HEIGHT * sheet.cockle)
-    # The lamp's light travels to the lower right, and less steeply so once it is inside the water.
-    refraction = math.asin(math.sin(math.radians(LAMP_ANGLE)) / WATER_REFRACTIVE_INDEX)
-    slant = math.tan(refraction) / math.sqrt(2.0)
-    # A sloping surface turns the light towards its uphill side by this share of the slope.
-    bending = 1.0 - 1.0 / WATER_REFRACTIVE_INDEX
-    landing_down, landing_across = depth * (slant + bending * down), depth * (slant + bending * across)
+    return _transmitted(*_surface(sheet))
+
+
+def _transmitted(depth: Tensor, down: Tensor, across: Tensor) -> Tensor:
+    landing_down, landing_across = depth * (SLANT + BENDING * down), depth * (SLANT + BENDING * across)
     down_by_down, down_by_across = torch.gradient(landing_down)
     across_by_down, across_by_across = torch.gradient(landing_across)
     # The area of paper that takes the light entering one cell of the surface.
@@ -91,21 +146,28 @@ def sheen(sheet: Sheet) -> Tensor:
     has slopes spread about their mean, and it is as bright as the share of them that turn the
     lamp into the camera.
     """
+    _, down, across = _surface(sheet)
+    return _sheen(sheet, down, across)
+
+
+def _covered(sheet: Sheet) -> Tensor:
     water, tooth = sheet.water, sheet.tooth
     # Water lies level in the valleys of the grain and reaches higher up it as the film deepens. Both are
     # measured in heights of the grain, so a thin film covers a shallow grain whole.
     depth = sheet.grain_depth
     level = (water / (SHINE_DEPTH * depth)).sqrt()
-    covered = ((level - (tooth - sheet.valley) / depth) / 0.1 + 0.5).clamp(0, 1) * (water > 0)
+    return ((level - (tooth - sheet.valley) / depth) / 0.1 + 0.5).clamp(0, 1) * (water > 0)
+
+
+def _sheen(sheet: Sheet, down: Tensor, across: Tensor) -> Tensor:
+    water, tooth = sheet.water, sheet.tooth
+    covered = _covered(sheet)
     # The surface slopes with the shape of the pool and the buckling of the sheet and, while the
     # film is thin, with the grain beneath it.
-    down, across = torch.gradient(_film_height(sheet) + COCKLE_HEIGHT * sheet.cockle)
     grain_down, grain_across = torch.gradient(GRAIN_HEIGHT * tooth)
     following = GRAIN_FOLLOWED * torch.exp(-water / SHINE_DEPTH)
     down, across = down + following * grain_down, across + following * grain_across
-    # The slope that turns the lamp into the camera rises away from the lamp, to the lower right.
-    mirroring = math.tan(math.radians(LAMP_ANGLE) / 2.0) / math.sqrt(2.0)
-    departure = (across - mirroring) ** 2 + (down - mirroring) ** 2
+    departure = (across - MIRROR_SLOPE) ** 2 + (down - MIRROR_SLOPE) ** 2
     return _lamp_strength() * torch.exp(-departure / (2.0 * SURFACE_ROUGHNESS**2)) * covered
 
 
@@ -134,23 +196,36 @@ def _paint(sheet: Sheet) -> Tensor:
     the pencil marks on it and the colour of the paint further down. What the water does to the lamp's light,
     mirroring some and gathering the rest, is left out.
     """
+    color, _ = _pigments(sheet)
+    return _darken(sheet, color)
+
+
+def _pigments(sheet: Sheet) -> tuple[Tensor, bool]:
     device = sheet.tooth.device
     absorption, scattering = sheet.pigment_absorption, sheet.pigment_scattering
+    # Reading all four flags together avoids a device round trip per layer.
+    flags = sheet.water.any(), sheet.buried.any(), (sheet.mask > 0).any(), sheet.crisp.any()
+    wet, buried, masked, sharp = torch.stack(flags).tolist()
+    crisp = sheet.crisp if sharp else None
     color = sheet.beneath_paint()
-    if bool(sheet.buried.any()):
-        color = over(sheet.buried, absorption, scattering, color, sheet.crisp)
-    color = over(sheet.deposited + sheet.suspended, absorption, scattering, color, sheet.crisp)
+    if buried:
+        color = over(sheet.buried, absorption, scattering, color, crisp)
+    color = over(sheet.deposited, absorption, scattering, color, crisp, sheet.suspended)
 
     # Masking fluid is a translucent tinted skin over whatever is under it, and paint that landed on it
     # lies on top of the skin until the fluid is rubbed away.
-    if bool((sheet.mask > 0).any()):
+    if masked:
         mask = sheet.mask.clamp(0, 1)[None]
         skin = color * torch.tensor(MASK_TINT, device=device).reshape(3, 1, 1)
-        on_skin = over(sheet.mask_pigment, absorption, scattering, skin, sheet.crisp)
+        on_skin = over(sheet.mask_pigment, absorption, scattering, skin, crisp)
         color = color * (1.0 - mask) + on_skin * mask
 
+    return color, wet
+
+
+def _darken(sheet: Sheet, color: Tensor) -> Tensor:
     dampness = (sheet.saturation / sheet.capacity).clamp(0, 1)
-    color = color * (1.0 - 0.05 * dampness - 0.04 * sheet.water.clamp(0, 1))
+    color = color * (1.0 - PAPER_DARKENING * dampness - WATER_DARKENING * sheet.water.clamp(0, 1))
     return color.clamp(0, 1)
 
 

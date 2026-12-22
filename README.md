@@ -8,7 +8,9 @@ It was built so that a language model can be given a brief, paint it, look at wh
 
 ## Install
 
-You need Linux or macOS, Python 3.13 or newer, [uv](https://docs.astral.sh/uv/), and `ffmpeg` on the path for the time-lapse. PyTorch is installed with the package and is a download of several gigabytes the first time. A CUDA graphics card is used when present and makes painting several times faster.
+You need Linux or macOS, Python 3.13 or newer, [uv](https://docs.astral.sh/uv/), and `ffmpeg` on the path for the time-lapse. PyTorch is installed with the package and is a download of several gigabytes the first time. The engine uses a CUDA graphics card when available.
+
+For faster washes and colour mixing the engine compiles a small set of kernels on first use. NVIDIA cards use CUDA's runtime compiler and Python bindings. On Linux the CPU path uses `g++` with C++17 and OpenMP and can reuse the compiled library in Python's bytecode cache between passes. If the compiler or bindings are unavailable the engine uses PyTorch alone.
 
 **To paint with it,** install the `watercolor` command for your user. It then works from any directory:
 
@@ -113,12 +115,14 @@ Water that stands proud of the sheet, such as a pool dabbed onto dry paper, also
 
 ### When a command is cut short
 
-The painting is saved as each action ends and every few seconds through a long wait. A `paint` or `finish` that is killed part-way, by a tool's timeout for instance, loses only the action it was in the middle of, and the painting stays usable. `status` reports how far the pass got under `interrupted_pass`. The same `paint` command given again carries on from where it stopped, without repeating the actions already on the sheet; a pass that differs in any way starts from its first action.
+The painting is saved as each action ends and every few seconds through a long wait. A `paint` or `finish` that is killed part-way, by a tool's timeout for instance, loses only the action it was in the middle of, and the painting stays usable. `status` reports how far the pass got under `interrupted_pass`. The same `paint` command given again carries on from where it stopped, without repeating the actions already on the sheet. A pass that differs in any way starts from its first action.
+
+Keep the whole painting directory together. Saves omit empty blocks of the sheet. A brush reload within a pass can reuse the previous sheet and save the new brush in the action log. Older paintings open here, but once saved in the compact format they need this engine or newer to continue.
 
 ### Rules the harness enforces
 
 - **No undo.** There is no command that previews, rehearses or reverses an action.
-- **A tamper-evident record.** Every action is appended to a hash-chained log with a digest of the state saved after it. A state file that does not follow from the log is refused.
+- **A tamper-evident record.** Every action is appended to a hash-chained log with a digest of the sheet checkpoint. A state file that does not follow from the log is refused.
 - **One command at a time.** A second command on a painting is refused until the first ends.
 - **A restricted palette**, an optional scrap sheet, optional pencil and dry media, whether pencil may follow paint, and an optional limit on strokes (`--stroke-budget`; there is none unless one is given), all fixed when the painting is started.
 - **Time passes.** A stroke takes time to make, and paint laid earlier keeps flowing and drying while later strokes are made.
@@ -181,13 +185,13 @@ These need a clone of the repository.
 uv run python trials/engine_trials.py
 ```
 
-paints each technique on its own sheet and writes the pictures to `trials/output/`. Name trials on the command line to run only those; all of them together take about half an hour.
+paints each technique on its own sheet and writes the pictures to `trials/output/`. Name trials on the command line to run only those.
 
 ```bash
 uv run pytest
 ```
 
-runs the physical invariants (conservation of pigment and water, stable drying, and each fault found during development), the session rules, and the behaviours a painter relies on (a flat wash drying evenly in its usual time, a bloom drying pale inside a darker rim, paint charged into a wet wash spreading to twice its width on dry paper). They take about fourteen minutes on an RTX 3080.
+runs the physical invariants (conservation of pigment and water, stable drying, and each fault found during development), the session rules, and the behaviours a painter relies on (a flat wash drying evenly in its usual time, a bloom drying pale inside a darker rim, paint charged into a wet wash spreading to twice its width on dry paper). Where the kernels are available, the tests compare the fields of a moving wash and its picture against the PyTorch solver.
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
@@ -207,6 +211,20 @@ Every version that reaches `main` is released. The [Release workflow](.github/wo
 uv run python trials/lighthouse_painting.py paintings/lighthouse
 ```
 
+## Rendering time
+
+These are complete runs from a blank sheet through PNG and time-lapse export on Linux with PyTorch 2.15.0. They include startup, compilation, every stroke, drying, inspection images and saves. The comparison used the same inputs with the [previous engine](https://github.com/timbrinded/watercolour/commit/966244fb4f99277f355f57e59afd67f3f104e882) and with acceleration enabled.
+
+| Painting | Previous | Accelerated | Speedup | Final checkpoint |
+| --- | ---: | ---: | ---: | ---: |
+| Lighthouse, 768 × 544, RTX 3080 | 19m 19s | 3m 09s | 6.13× | 108 → 17 MB |
+| [Cross Sea](trials/seascapes.md), 2160 × 1350, RTX 3080 | 50m 54s | 12m 46s | 3.98× | 379 → 120 MB |
+| Cross Sea study, 288 × 180, CPU | 5m 18s | 1m 20s | 4.00× | 6.75 → 2.32 MB |
+
+The lighthouse used one process. Cross Sea used a fresh command for each of its six passes. The CPU study used `--scale 0.13333333333333333` and three cores of an i7-10700K. Each run matched its baseline byte for byte in every saved simulation field, inspection image, recorded JPEG, final PNG and MP4. Timing depends on the sheet, the area kept wet, the palette and the number of strokes.
+
+Rendering the seven finished [Sea States](trials/seascapes.md) sheets was 4.38× to 4.59× faster on the RTX 3080 and 3.35× to 3.56× faster on the same three CPU cores. Peak GPU memory above the loaded sheet fell by 53%. These ratios compare median times for `render` after warm-up, with 20 synchronised calls per sheet on CUDA and 12 on CPU. Each device matched its previous floating-point result exactly.
+
 ## Known limits
 
 - Pigment optical values for most paints are recalled from the Curtis paper and have not been checked against it; the rest are estimated from the colour of the paint.
@@ -221,7 +239,6 @@ uv run python trials/lighthouse_painting.py paintings/lighthouse
 - Two layers of paint are kept as pigment: the top one and the dried one under it. Older layers that look the same mixed are merged into the dried one; where they do not, under covering paint, the oldest is kept only as its colour, so nothing can lift it, where real paint under two coats still gives a little to hard scrubbing. Moving paint between the layers never changes the picture: the colour beneath each cell whose paint moved, or whose neighbours' did, is solved to keep the colour it showed, except where almost no light reaches it.
 - A covering paint is never lighter than its scattering and thickness allow: the one-pixel lines of the finest brush reach a middle value over a dark, not white. Wet body colour dries no lighter than it went on, and raised paint such as a thick gofun dot casts no relief.
 - Dry media cannot be smudged or blended, pastel does not dissolve or darken under a wash, and wax does not resist one. There is no watercolour pencil. Paint under a dry mark can no longer be lifted, and pencil drawn on paint cannot be erased.
-- A painting of about 770 by 540 pixels takes seven to nine minutes on an RTX 3080.
 - The package and command are spelled `watercolor`; the repository is `watercolour`.
 
 ## Credits

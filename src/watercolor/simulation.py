@@ -18,13 +18,13 @@ is a full wash.
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 import torch
 import torch.nn.functional as F
 from torch import Tensor
 
-from . import dry_media
+from . import accelerator, dry_media
 from .optics import GRAPHITE_SHADE, lay_over, layer, under
 from .paper import COLD_PRESS_GRAIN, PAPER_COLOR, Grain, Paper, generate_paper
 from .pigments import Pigment
@@ -219,12 +219,14 @@ def _translate(field: Tensor, dx: float, dy: float) -> Tensor:
     part_x, part_y = dx - whole_x, dy - whole_y
     pad = max(abs(whole_x), abs(whole_y)) + 2
     padded = F.pad(field, (pad, pad, pad, pad))
-    result = torch.zeros_like(padded)
+    height, width = field.shape[-2:]
+    result = torch.zeros_like(field)
     for step_y, weight_y in ((0, 1.0 - part_y), (1, part_y)):
+        top = pad - whole_y - step_y
         for step_x, weight_x in ((0, 1.0 - part_x), (1, part_x)):
-            shifted = torch.roll(padded, shifts=(whole_y + step_y, whole_x + step_x), dims=(-2, -1))
-            result += weight_y * weight_x * shifted
-    return result[..., pad:-pad, pad:-pad]
+            left = pad - whole_x - step_x
+            result += weight_y * weight_x * padded[..., top : top + height, left : left + width]
+    return result
 
 
 def _along(values: Tensor, fraction: Tensor) -> Tensor:
@@ -268,16 +270,22 @@ def _turned_head(along: Tensor, across: Tensor, length: Tensor, tip: float, roun
     )
 
 
+@lru_cache(maxsize=16)
+def _pool_kernel(radius: float, device: torch.device, dtype: torch.dtype) -> Tensor:
+    reach = int(3 * radius)
+    offsets = torch.arange(-reach, reach + 1, device=device, dtype=dtype)
+    kernel = torch.exp(-0.5 * (offsets / radius) ** 2)
+    return kernel / kernel.sum()
+
+
 def _smooth_within(field: Tensor, inside: Tensor, radius: float) -> tuple[Tensor, Tensor]:
     """Gaussian smoothing of a field using only values inside the puddle.
 
     Also returns the share of each cell's surroundings that is inside the puddle. Where
     that share is small there is too little water to average over and the result is not smooth.
     """
-    reach = int(3 * radius)
-    offsets = torch.arange(-reach, reach + 1, device=field.device, dtype=field.dtype)
-    kernel = torch.exp(-0.5 * (offsets / radius) ** 2)
-    kernel = kernel / kernel.sum()
+    kernel = _pool_kernel(radius, field.device, field.dtype)
+    reach = kernel.numel() // 2
     present = inside.to(field.dtype)
     stacked = torch.stack((field * present, present)).reshape(-1, 1, *field.shape[-2:])
     stacked = F.conv2d(stacked, kernel.reshape(1, 1, -1, 1), padding=(reach, 0))
@@ -837,25 +845,26 @@ class Sheet:
             region = self._active_region()
             if region is None:
                 return
-            self._open_under_water(region)
             # Work on copies of the pigments actually in use, within the active region only.
             used = sorted(self._used)
-            suspended_region, deposited_region = self.suspended[..., *region], self.deposited[..., *region]
-            suspended, deposited = suspended_region[used], deposited_region[used]
-            if bool((self.water[..., *region] > 0).any()):
-                buried_region = self.buried[..., *region]
-                buried = buried_region[used]
-                self._flow(region, p.time_step, suspended, used)
-                self._settle(region, p.time_step, suspended, deposited, buried, used)
-                self._dry(region, p.time_step, suspended, deposited)
-                buried_region[used] = buried
-                remaining -= p.time_step
-            else:
+            deposited_region = self.deposited[..., *region]
+            if not bool((self.water[..., *region] > 0).any()):
+                # With no standing water, only the damp paper and beads on the mask can dry.
                 dt = min(p.coarse_time_step, remaining)
-                self._dry(region, dt, suspended, deposited)
+                self._dry_support(region, dt, deposited_region[used])
                 remaining -= dt
+                continue
+            self._open_under_water(region)
+            suspended_region, buried_region = self.suspended[..., *region], self.buried[..., *region]
+            suspended, deposited, buried = suspended_region[used], deposited_region[used], buried_region[used]
+            self._flow(region, p.time_step, suspended, used)
+            self._settle(region, p.time_step, suspended, deposited, buried, used)
+            self._dry_film(region, p.time_step, suspended, deposited)
+            self._dry_support(region, p.time_step, deposited)
+            buried_region[used] = buried
             suspended_region[used] = suspended
             deposited_region[used] = deposited
+            remaining -= p.time_step
 
     def _active_region(self) -> Region | None:
         """Bounding box of everything wet or damp, with room for the edge filter."""
@@ -905,22 +914,33 @@ class Sheet:
         # Masking fluid seals the paper: no water crosses a face with a sealed cell on either side, so a
         # wash meets the rubber as it meets a wall, and its paint gathers along the edge.
         sealed = self.mask[..., *region] >= MASK_SEALED
-        open_y = ~torch.logical_or(*_faces(sealed, 0))
-        open_x = ~torch.logical_or(*_faces(sealed, 1))
-        rate = p.flow_rate * dt / p.flow_substeps
-        spread = p.pigment_diffusion * dt / p.flow_substeps
-        surface_rate = p.marangoni * dt / p.flow_substeps
         # Heavy pigment sinks through the film and rolls down the slopes of the grain into its
         # hollows. The paper's own relief is fixed, so its slope across each face is too. Only a
         # paint that really granulates does this: the effect falls away as the square of the tendency.
         per_pigment = (-1, *([1] * (suspended.dim() - 1)))
         drift = p.sedimentation * dt / p.flow_substeps * self._granulation[used].reshape(per_pigment) ** 2
-        downhill_y = drift * torch.sub(*_faces(tooth, 0))
-        downhill_x = drift * torch.sub(*_faces(tooth, 1))
-
         momentum = self.momentum[..., *region]
         displacement = self.displacement[..., *region]
         moving = bool(momentum.any() | displacement.any())
+        launch = accelerator.for_fields(
+            water, tooth, suspended, drift, momentum, displacement, advance, wicking, relief
+        )
+        if launch and suspended.is_contiguous() and p.stream_minimum_depth > 0:
+            from .compiled_flow import flow
+
+            flow(
+                launch, water, suspended, momentum, displacement, moving, relief, dampness, advance,
+                wicking, sealed, tooth, drift, self.tilt, p, dt,
+            )  # fmt: skip
+            return
+
+        open_y = ~torch.logical_or(*_faces(sealed, 0))
+        open_x = ~torch.logical_or(*_faces(sealed, 1))
+        rate = p.flow_rate * dt / p.flow_substeps
+        spread = p.pigment_diffusion * dt / p.flow_substeps
+        surface_rate = p.marangoni * dt / p.flow_substeps
+        downhill_y = drift * torch.sub(*_faces(tooth, 0))
+        downhill_x = drift * torch.sub(*_faces(tooth, 1))
         step = dt / p.flow_substeps
         for _ in range(p.flow_substeps):
             wet = water > p.wet_threshold
@@ -975,6 +995,8 @@ class Sheet:
 
         Water lifts from the buried layer as from the top one; what it lifts settles back into the top layer.
         """
+        if not used:
+            return
         p = self.parameters
         tooth = self.tooth[..., *region]
         per_pigment = (-1, *([1] * (suspended.dim() - 1)))
@@ -990,6 +1012,17 @@ class Sheet:
         # are held by the gum: water that wets them again lifts them, below, but does not set them rolling.
         rolling = SETTLED_ROLLING * p.sedimentation * dt * self._granulation[used].reshape(per_pigment) ** 2
         loose = deposited * unfixed * ~self.dried_paint[..., *region]
+        launch = accelerator.for_fields(
+            water, tooth, suspended, deposited, buried, density, staining, granulation, rolling, loose, unfixed
+        )
+        if launch and all(field.is_contiguous() for field in (suspended, deposited, buried)):
+            from .compiled_flow import settle
+
+            settle(
+                launch, water, wet, tooth, rolling, loose, unfixed, density, staining, granulation, suspended, deposited,
+                buried, dt * p.settling_rate, p.resolubility,
+            )  # fmt: skip
+            return
         roll_y = _sediment_flux(loose, water, wet, rolling * torch.sub(*_faces(tooth, 0)), 0)
         roll_x = _sediment_flux(loose, water, wet, rolling * torch.sub(*_faces(tooth, 1)), 1)
         _transport(deposited, *_limit_outflow(roll_y, roll_x, loose))
@@ -1006,7 +1039,7 @@ class Sheet:
         buried -= risen
         suspended += risen
 
-    def _dry(self, region: Region, dt: float, suspended: Tensor, deposited: Tensor) -> None:
+    def _dry_film(self, region: Region, dt: float, suspended: Tensor, deposited: Tensor) -> None:
         p = self.parameters
         water = self.water[..., *region]
         saturation = self.saturation[..., *region]
@@ -1026,15 +1059,20 @@ class Sheet:
         water -= absorbed
         saturation += absorbed
 
+        # Pigment left behind by water that has gone stays on the paper.
+        stranded = had_water & (water <= 1e-5)
+        deposited += suspended * stranded
+        suspended *= ~stranded
+
+    def _dry_support(self, region: Region, dt: float, deposited: Tensor) -> None:
+        p = self.parameters
+        water = self.water[..., *region]
+        saturation = self.saturation[..., *region]
         seep_y = p.capillary_diffusion * dt * torch.sub(*_faces(saturation, 0))
         seep_x = p.capillary_diffusion * dt * torch.sub(*_faces(saturation, 1))
         _transport(saturation, seep_y, seep_x)
         saturation.sub_(p.paper_evaporation_rate * dt * (water <= 0)).clamp_(min=0)
 
-        # Pigment left behind by water that has gone stays on the paper.
-        stranded = had_water & (water <= 1e-5)
-        deposited += suspended * stranded
-        suspended *= ~stranded
         # Paint has dried once no film stands on it and the paper is no fuller than damp. Paint laid on it later is a
         # new layer, even if clear water wets it again first.
         self.dried_paint[..., *region] |= self._dried(water, saturation, self.capacity[..., *region], deposited)
@@ -1207,6 +1245,7 @@ class Sheet:
             # the paint under the hairs advances by the push, its share of the brush's own speed.
             moves = math.ceil(distance / PUSH_MOVE)
             step = travel / moves
+            dx, dy = step.tolist()
             radius = radii[0]
             edge = (contact.softness * radius).clamp(min=1.0)
             for move in range(moves):
@@ -1217,7 +1256,7 @@ class Sheet:
                 for field, share in ((water, WATER_PUSH_SHARE * contact.push), (suspended, contact.push)):
                     carried = field * (share * under)
                     field -= carried
-                    field += _translate(carried, float(step[0]), float(step[1]))
+                    field += _translate(carried, dx, dy)
 
         # The hairs stir up pigment that has settled. A brush with room in it wipes up much of
         # what it loosens, which is how a drained brush lifts paint; a full one only stirs it.
