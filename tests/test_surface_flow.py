@@ -7,8 +7,10 @@ import statistics
 import pytest
 import torch
 
+from watercolor import accelerator
 from watercolor.paper import generate_paper
 from watercolor.pigments import PIGMENTS
+from watercolor.rendering import render
 from watercolor.simulation import SHINE_DEPTH, Sheet, SheetBatch, SimulationParameters
 from watercolor.studio import Studio
 
@@ -29,6 +31,48 @@ def pool() -> tuple[Sheet, Studio]:
 def centres(sheet: Sheet) -> torch.Tensor:
     paint = sheet.suspended + sheet.deposited
     return (paint * sheet._xs).sum((1, 2)) / paint.sum((1, 2)).clamp(min=1e-9)
+
+
+@pytest.mark.parametrize(
+    "device", [torch.device("cpu"), *(torch.device("cuda", i) for i in range(torch.cuda.device_count()))]
+)
+@pytest.mark.parametrize("moving", [False, True])
+def test_accelerated_wash_matches_the_torch_solver(
+    monkeypatch: pytest.MonkeyPatch, device: torch.device, moving: bool
+) -> None:
+    """A cropped wash on a tilted board, and a current meeting a masked edge."""
+    pigments = [PIGMENTS[name] for name in ("cobalt_blue", "cadmium_red", "french_ultramarine")]
+    paper = generate_paper(93, 127, 11, device)
+    sheet = Sheet(paper, pigments)
+    if accelerator.backend(sheet.water.device) is None:
+        pytest.skip(f"No accelerator on {device}")
+    sheet.tilt = (0.08, -0.05)
+    sheet.water[15:73, 0:99] = 0.5 + sheet.tooth[15:73, 0:99]
+    sheet.deposited[0, 30:40, 16:24] = 0.5
+    sheet.buried[2, 26:58, 10:34] = 0.3
+    sheet.suspended[0, 18:63, 2:40] = 0.35
+    sheet.suspended[2, 32:71, 46:95] = 0.8
+    sheet._used.update((0, 2))
+    if moving:
+        sheet.mask[24:65, 45] = 1.0
+        sheet.mask_pigment[2, 27:39, 45] = 0.2
+        sheet.water[24:65, 45] = 0
+        sheet.crisp[24:65, 45] = True
+        sheet.momentum[1, 31:61, 24:42] = 1.5
+        sheet.displacement[27:56, 40:43] = 0.3
+    reference = Sheet(paper, pigments)
+    reference.tilt = sheet.tilt
+    reference.load_state(sheet.state())
+    selected = torch.cuda.current_device() if device.type == "cuda" else None
+    sheet.advance(0.3)
+    picture = render(sheet)
+    if selected is not None:
+        assert torch.cuda.current_device() == selected
+    monkeypatch.setattr(accelerator, "backend", lambda device: None)
+    reference.advance(0.3)
+    assert torch.equal(picture.view(torch.uint8), render(reference).view(torch.uint8))
+    for name, expected in reference.state().items():
+        assert torch.equal(getattr(sheet, name).cpu().view(torch.uint8), expected.view(torch.uint8)), name
 
 
 def test_a_small_wave_travels_at_the_shallow_water_speed() -> None:

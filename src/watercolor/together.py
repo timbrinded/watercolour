@@ -67,8 +67,8 @@ class SharedClock:
             raise failures[0]
 
 
-# Measured on an RTX 3080 with 384-pixel sheets: eight sheets together take about 3.6 times
-# less time than one after another. More than that saturates the card and gains nothing.
+# In trials/batch_benchmark.py on an RTX 3080, eight 384-pixel sheets took
+# 31 seconds together, about a third of the time to paint them one at a time.
 LARGEST_BATCH = 8
 
 

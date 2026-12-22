@@ -44,11 +44,20 @@ def encode_video(frame_directory: Path, output: Path) -> None:
     if count == 0:
         raise ValueError("no frames were recorded")
     input_rate = max(float(OUTPUT_FRAME_RATE), count / TARGET_DURATION)
+    # Padding a subsampled frame directly rounds the image down to even
+    # dimensions first. The chroma planes already have the right size for
+    # the padded frame, so extend only the luma plane.
+    filters = (
+        "format=yuv420p,extractplanes=y+u+v[y][u][v];"
+        "[y]pad=ceil(iw/2)*2:ceil(ih/2)*2[padded];"
+        "[padded][u][v]mergeplanes=map1s=1:map2s=2:format=yuv420p,"
+        "tpad=stop_mode=clone:stop_duration=3"
+    )
     command = [
         "ffmpeg", "-y", "-loglevel", "error",
         "-framerate", f"{input_rate:.3f}",
         "-i", str(frame_directory / "%06d.jpg"),
-        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,tpad=stop_mode=clone:stop_duration=3",
+        "-vf", filters,
         "-r", str(OUTPUT_FRAME_RATE),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
         str(output),

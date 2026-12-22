@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import torch
@@ -47,6 +48,73 @@ def test_restoring_an_earlier_state_is_refused(tmp_path: Path) -> None:
     shutil.copy(tmp_path / "earlier.pt", session.directory / "state.pt")
     with pytest.raises(RuleViolation):
         Session(session.directory)
+
+
+def test_a_sparse_painting_resumes_with_every_bit_of_both_sheets(tmp_path: Path) -> None:
+    # Neither dimension divides evenly into checkpoint blocks. The last cell,
+    # very faint paint, dense layers and signed zeros must all survive a save.
+    config = Configuration("shore", 131, 3, ["cobalt_blue", "burnt_sienna"], None, True, True, height=129)
+    session = Session.create(tmp_path / "painting", config)
+    painting, scrap = session.studio.sheets.values()
+    painting.deposited[1, -1, -1] = 1e-40
+    painting.fixative.fill_(1.0)
+    painting.mask[-1, -1] = 1.0
+    painting.crisp[-1, -1] = True
+    painting.momentum[0, 0, 0] = -0.0
+    scrap.graphite[0, 0] = 0.75
+    session.paint([{"action": "tilt", "x": 0.03, "y": -0.04}])
+    before = session.studio.sheets
+    after = Session(session.directory).studio.sheets
+    for name, sheet in before.items():
+        assert after[name].tilt == sheet.tilt
+        restored = after[name].state()
+        for key, field in sheet.state().items():
+            assert torch.equal(restored[key].view(torch.uint8), field.view(torch.uint8)), key
+
+
+def test_a_dense_checkpoint_can_be_continued_and_reopened(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    actions = [{"action": "wait", "seconds": 0.3}, STROKE[0]]
+    with monkeypatch.context() as old:
+        old.setattr("watercolor.session._pack", torch.Tensor.cpu)
+        original = new_session(tmp_path)
+        original.paint(STROKE)
+        old.setattr(original.studio, "load_brush", Mock(side_effect=KeyboardInterrupt))
+        with pytest.raises(KeyboardInterrupt):
+            original.paint(actions)
+    resumed = Session(original.directory)
+    assert resumed.studio.brush == original.studio.brush
+    assert resumed.paint(actions) == 1
+    # A legacy reader only knows the brush saved with the sheet.
+    checkpoint = torch.load(original.directory / "state.pt", weights_only=True)
+    assert checkpoint["loads"] == 2
+    reopened = Session(original.directory)
+    assert reopened.studio.brush == resumed.studio.brush
+    expected = original.studio.sheets["painting"].state()
+    actual = reopened.studio.sheets["painting"].state()
+    for name, field in expected.items():
+        assert torch.equal(actual[name], field), name
+
+
+def test_reloading_without_rinsing_survives_an_interrupted_pass(tmp_path: Path) -> None:
+    top_up = STROKE[0] | {"rinse": False, "water": 0.35, "pigments": {}}
+    actions = [top_up, top_up, {"action": "wait", "seconds": 0.1}, STROKE[1]]
+    whole = new_session(tmp_path / "whole")
+    whole.paint(STROKE)
+    whole.paint(actions)
+
+    cut = new_session(tmp_path / "cut")
+    cut.paint(STROKE)
+    cut_short_while_waiting(cut, spans_saved=0)
+    with pytest.raises(KeyboardInterrupt):
+        cut.paint(actions)
+    resumed = Session(cut.directory)
+    assert resumed.studio.brush == cut.studio.brush
+    assert resumed.studio.loads == 3
+    assert resumed.paint(actions) == 2
+    assert resumed.studio.brush == whole.studio.brush
+    assert resumed.studio.clock == whole.studio.clock
+    for name, field in whole.studio.sheets["painting"].state().items():
+        assert torch.equal(getattr(resumed.studio.sheets["painting"], name).cpu(), field), name
 
 
 def test_a_pass_over_the_stroke_budget_is_refused_whole(tmp_path: Path) -> None:

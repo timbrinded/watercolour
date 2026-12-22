@@ -2,7 +2,7 @@
 name: paint-watercolour
 description: Paint a watercolour with the `watercolor` harness (github.com/timbrinded/watercolour) - a simulated sheet, brushes and paint driven stroke by stroke with no undo. Use this whenever asked to paint, sketch, illustrate or make a picture, landscape, study or copy with the watercolour rig, to continue or finish a painting session, or to judge why a painting made with it looks stiff, flat or muddy, even if the request never says "watercolor" or names the command.
 metadata:
-  version: "0.15.1"
+  version: "0.16.0"
 ---
 
 # Painting with the watercolour harness
@@ -41,7 +41,9 @@ From 0.14.0 each sheet dimension can be up to 4096 pixels. On large sheets choos
 
 Brush-driven currents need 0.15.0 or later. A moving pool keeps its momentum between passes. An older sheet opens with its water at rest. To reproduce an earlier painting, keep the engine version as well as the seed and passes.
 
-A painting is just a directory, so it can live anywhere; `paintings/` in the current directory is the usual place. The brush guide with a chart of every mark is `docs/brushes.md` in the repository.
+You can open older paintings in 0.16.0. Once saved in the compact format, a painting requires `watercolor` 0.16.0 or newer, even without a compiler.
+
+Keep the painting directory together when moving it. The action log can hold the latest brush mix. The brush guide with a chart of every mark is `docs/brushes.md` in the repository.
 
 ## The loop
 
@@ -57,8 +59,9 @@ watercolor finish paintings/<name>              # dries, exports painting.png an
 - `paint` checks the whole pass before any of it touches the sheet. A pass with a mistake in it is refused whole, so a refusal costs nothing.
 - `look` is free and changes nothing. Look after every pass, and always Read the image: you cannot judge a wash from the numbers you sent.
 - Coordinates are pixels, x to the right and y downward, origin top left. A `look` image can be an enlargement of the sheet (a 360 pixel sheet gives a 720 pixel look), so divide by its width over the sheet's width before reading a coordinate or sampling a colour off it; `scripts/measure.py` does this.
-- Painting takes real time: about half a second of computing for every second painted on a sheet of this size with a graphics card, and `dry` and `finish` each paint five minutes or more. A pass that ends in `dry` therefore takes three to five minutes. Each stroke also costs a sixth to a third of a second however short it is (the more paints in the palette the more, because the painting is saved after every action), so a pass of 2,000 small strokes takes six to twelve minutes. `load` takes no time on the sheet's clock, so a wash of many short strokes, each with its own mix, stays wet as easily as one of a few long ones.
-- **A `paint` or `finish` command that is cut short can be given again.** The painting is saved as each action ends and every few seconds through a long wait, so a command killed part-way, by a tool's timeout for instance, loses only the action it was in the middle of. Run exactly the same command again and it carries on from where it stopped: actions already on the sheet are not repeated, and a wait runs only for the time it still had left. `status` shows how far the pass got, under `interrupted_pass`. Do not edit the actions file first: a changed pass counts as a new one and starts from its first action, on top of whatever the interrupted pass had already laid. To abandon the rest of an interrupted pass, send a different pass. Still give these two commands a timeout of several minutes, or run them in the background, because every restart costs some seconds and whatever was computed since the last save.
+- Allow time for both the washes and the number of strokes. With the accelerated engine on an RTX 3080 the 768 × 544 lighthouse study took 3 minutes 16 seconds for 890 strokes, drying, inspections and video export. Cross Sea at 2160 × 1350 took 12 minutes 49 seconds across six passes. Its longest pass took nearly four minutes. `load` takes no time on the sheet's clock, so a wash of many short strokes, each with its own mix, stays wet as easily as one of a few long ones.
+- **Check `status` before retrying a command.** If `interrupted_pass` describes the pass you were running, repeat `paint` with the original file to resume from the last save. Even changing `22` to `22.0` starts the pass from the first action on the current sheet. If `interrupted_pass` is absent, check the picture and `log.jsonl` first. Even a command cut short during inspection can have painted every stroke. Repeating a completed pass paints it again. Retry `finish` only if `finished` is false.
+- Allow several minutes for `paint` and `finish`. Each action is saved when it ends. During a long wait, the engine checks between spans and saves once at least ten seconds of computation have elapsed since the last save.
 - **One command at a time works on a painting.** A second is refused with `another command is at work on this painting` until the first ends, so wait for a `paint` running in the background before you look.
 
 ## Plan before the first stroke
