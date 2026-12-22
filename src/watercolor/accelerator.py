@@ -146,9 +146,10 @@ def _cuda(device: torch.device) -> Kernels:
         pointers = tuple(t.data_ptr() if t is not None else 0 for t in fields)
         types = _signature(len(shape), len(fields), len(values))
         args = shape + pointers + values
-        stream = torch.cuda.current_stream(device).cuda_stream
-        _check(
-            *driver.cuLaunchKernel(kernel(name), (shape[0] + 255) // 256, 1, 1, 256, 1, 1, 0, stream, (args, types), 0)
-        )
+        # The caller may have switched devices since this module was loaded.
+        with torch.cuda.device(device):
+            stream = torch.cuda.current_stream().cuda_stream
+            blocks = (shape[0] + 255) // 256
+            _check(*driver.cuLaunchKernel(kernel(name), blocks, 1, 1, 256, 1, 1, 0, stream, (args, types), 0))
 
     return launch

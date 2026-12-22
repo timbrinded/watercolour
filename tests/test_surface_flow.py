@@ -34,7 +34,7 @@ def centres(sheet: Sheet) -> torch.Tensor:
 
 
 @pytest.mark.parametrize(
-    "device", [torch.device("cpu")] + ([torch.device("cuda")] if torch.cuda.is_available() else [])
+    "device", [torch.device("cpu"), *(torch.device("cuda", i) for i in range(torch.cuda.device_count()))]
 )
 @pytest.mark.parametrize("moving", [False, True])
 def test_accelerated_wash_matches_the_torch_solver(
@@ -63,8 +63,11 @@ def test_accelerated_wash_matches_the_torch_solver(
     reference = Sheet(paper, pigments)
     reference.tilt = sheet.tilt
     reference.load_state(sheet.state())
+    selected = torch.cuda.current_device() if device.type == "cuda" else None
     sheet.advance(0.3)
     picture = render(sheet)
+    if selected is not None:
+        assert torch.cuda.current_device() == selected
     monkeypatch.setattr(accelerator, "backend", lambda device: None)
     reference.advance(0.3)
     assert torch.equal(picture.view(torch.uint8), render(reference).view(torch.uint8))
