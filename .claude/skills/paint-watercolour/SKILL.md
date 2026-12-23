@@ -2,7 +2,7 @@
 name: paint-watercolour
 description: Paint a watercolour with the `watercolor` harness (github.com/timbrinded/watercolour) - a simulated sheet, brushes and paint driven stroke by stroke with no undo. Use this whenever asked to paint, sketch, illustrate or make a picture, landscape, study or copy with the watercolour rig, to continue or finish a painting session, or to judge why a painting made with it looks stiff, flat or muddy, even if the request never says "watercolor" or names the command.
 metadata:
-  version: "0.16.0"
+  version: "0.17.0"
 ---
 
 # Painting with the watercolour harness
@@ -12,6 +12,7 @@ You are the painter. The harness gives you paper, water, pigment and brushes tha
 Supporting references in this skill directory:
 
 - `references/actions.md` — Read before writing any pass: the exact fields of every action, the nineteen brush heads, the nine hairs, and the paint box.
+- [Brush marks](references/brush-marks.md) — For a new mark, start with the [head sheet](references/figures/brush-shapes.png). The index leads to the comparisons for width, turns, fine lines, groups, speed, hair, water and paper.
 - `references/shapes-and-fills.md` — Read before making or filling a shape from an idea (a leaf, a pebble, a cloud, a wall), before using a brush head or a kind of mark you have not yet seen alone on this painting, and whenever a sheet looks boxy, stepped, dotted or patterned: choosing a mark by its shape, the shapes one stroke makes, filling a shape without rows, and when to look at each stroke.
 - [Wet in wet](references/wet-in-wet.md) — Read before blending colours, softening an edge, charging a wash or lifting a light. The wet and dry studies show when to let colours meet, carry one into another, steer a pool or leave it alone.
 - `references/glazing-and-economy.md` — Read when planning transparent layered washes, painting white or pale subjects against bare paper, working to a tight stroke count, or diagnosing why an attempt looks opaque, stripey, or overworked.
@@ -41,9 +42,9 @@ From 0.14.0 each sheet dimension can be up to 4096 pixels. On large sheets choos
 
 Brush-driven currents need 0.15.0 or later. A moving pool keeps its momentum between passes. An older sheet opens with its water at rest. To reproduce an earlier painting, keep the engine version as well as the seed and passes.
 
-You can open older paintings in 0.16.0. Once saved in the compact format, a painting requires `watercolor` 0.16.0 or newer, even without a compiler.
+Compact saves require `watercolor` 0.16.0 or later. The brush sheets use **0.17.0**. Older rigs handle fine lines, fast turns, pauses and separated tufts differently. You can continue an older painting here. Check a matching mark on scrap before adding to a finished passage.
 
-Keep the painting directory together when moving it. The action log can hold the latest brush mix. The brush guide with a chart of every mark is `docs/brushes.md` in the repository.
+Keep the painting directory together when moving it. The action log can hold the latest brush mix. The brush sheets travel with this skill.
 
 ## The loop
 
@@ -136,10 +137,10 @@ A wash laid once with a round starts with a film of about 0.5 (about 0.8 from a 
 The commonest failure is building shapes from many small strokes. They come out stiff and stair-stepped, like cut paper. A painter lays a shape in one stroke of a brush as wide as the shape.
 
 - **Size the brush to the shape.** `size` is the radius in pixels (up to 80), so a band 20 pixels deep is one stroke of a size 10 brush, not six strokes of a size 3, and the body of a subject on a 768 to 960 pixel sheet is one sweep of an `oval_wash` or `mop` of size 35 to 55. Every stroke on dry paper dries with a darker capillary ring around its perimeter: five medium strokes inside one shadow leave ten internal seams, whereas one wide stroke leaves a single crisp edge along a real turn of form.
-- **Know how wide the mark is.** On dry paper a `round` paints about 1.35 times its `size` at pressure 0.5 and twice its `size` at 0.9; a `mop` or `oval_wash` 1.8 and 2.1 times; a `flat` 2.1 times at any pressure. So the centre line of a stroke at pressure 0.9 runs `size` pixels inside the edge it is to meet. The spot a round leaves at a single point grows with pressure: its radius is about 0.6 times `size` at pressure 0.5, 0.77 times at the default 0.7, and equal to `size` at 1.0. For a round spot of a known radius, such as an iris, set `size` to that radius and press fully: a dab at pressure 1.0, or a stroke two to four pixels long at pressure 1.0, slowly (`"speed": 20`).
-- **Use pressure to shape the stroke.** Each point is `[x, y, pressure]`. A round brush is a fifth of its width at no pressure and full width at 1.0, so `[[x0,y0,0.3],[x1,y1,1.0],[x2,y2,0.4]]` with `"smooth": true` swells and tapers like a leaf. When glazing on dry paper, start and end at light pressure (`0.10` to `0.15` on a `cats_tongue`, `sword`, or `round`) so the ends feather to a point rather than stamp a bevel. This is where expression comes from.
-- **Choose the head for its edge.** The mop lays soft broad washes. The round does most things. The flat has a chisel edge: its strokes end square, so one flat stroke makes a crisp-cornered plane (a wall, a shadow, a band of colour). A filbert ends in a curve, an angular head on a slant, a comber draws several lines at once, and the rigger draws one. `references/figures/brush-shapes.png` charts the footprint of every head; `references/shapes-and-fills.md` says how to choose by it and how to make and fill a shape.
-- **Choose the hair for how far it must carry.** Squirrel holds more than twice what sable does and leaves a soft edge, so it suits washes; sable keeps a point and a crisp edge; a golden synthetic runs dry and streaks soonest, which is useful for dry-brush and a nuisance for a wash.
+- **Allow for the width.** At pressure 0.9 a round extends about its `size` on each side of the path. At 0.4 the size 12 round dried 12 pixels wide, the mop 20 and the flat 23. See [pressure and width](references/figures/brush-pressure.png) before placing a line against a contour. A round dab pressed fully has radius about `size`.
+- **Use pressure to shape the stroke.** A round narrows to about a fifth of its width as you lift it. Try `[[30,71,0.08],[96,56,1],[162,71,0.08]]` with `"smooth": true` for a curved swell. A designer or sword closes to a finer point. A filbert stays broad.
+- **Choose the head for its edge.** Compare the ends of the [press, pull and swell](references/figures/brush-shapes.png) with the outline you want. A flat cuts a square end, an angular a slant, a filbert a curve. Check the same row on wet paper before counting on that edge. See [shapes and fills](references/shapes-and-fills.md).
+- **Choose the hair for how far it must carry.** Squirrel holds more than twice as much water as red sable and gives a soft edge. A golden synthetic gives up a smaller load quickly. Compare the [six pulls from one load](references/figures/brush-hairs.png).
 - **Vary neighbouring marks.** A row of identical touches reads as a pattern. Change length, direction, pressure and colour from one touch to the next when painting foliage or rock. Vary their spacing as well: towers, posts or trees set at even intervals read as a fence, where overlapping some and leaving wider gaps between others reads as a place.
 
 ## Edges, and what makes a thing read
@@ -165,7 +166,7 @@ That stroke lands lightly on the point of the brush, presses into its belly, the
 
 ### Pressure sets the width
 
-How far a head narrows as you lighten it is the main thing that distinguishes one shape from another:
+The [pressure sheet](references/figures/brush-pressure.png) measures dry marks. These proportions describe the head itself at the usual angle with its usual hair.
 
 | Narrowest, as a share of full width | Heads | So use pressure to |
 |---|---|---|
@@ -173,7 +174,7 @@ How far a head narrows as you lighten it is the main thing that distinguishes on
 | about 20 to 30% | `round`, `dagger` | Shape leaves, petals, tapering branches and shadows in one stroke. |
 | about 40% | `spotter`, `rigger`, `extended_point`, `cats_tongue` | Vary a line's weight without losing it. |
 | about 70 to 75% | `mop`, `oval_wash`, `filbert` | Soften the start and end of a stroke; the body stays broad. |
-| 85% and above | `flat`, `bright`, `angular`, `hake`, `flat_wash`, `comber`, `fan`, `stippler` | Almost nothing. These hold their width; change it by twist instead. |
+| 85% and above | `flat`, `bright`, `angular`, `hake`, `flat_wash`, `comber`, `fan`, `stippler` | Change the weight of the paint. For a narrower stroke, turn the blade or choose a smaller stippler. |
 
 Light pressure also lays less water and lets the brush skip on the grain; firm pressure closes the hairs and presses wet paint along in the direction of travel.
 
@@ -190,28 +191,28 @@ Light pressure also lays less water and lets the brush skip on the grain; firm p
 
 `twist` is how far the edge of a flat head is turned from square to its travel, in degrees from -90 to 90. It does nothing to a round head.
 
-- **0** draws at full width. **90** draws end-on: a line as thin as the head is deep.
-- **The width does not fall evenly.** A flat keeps nearly nine tenths of its width at 45 degrees and three quarters at 60; most of the narrowing happens beyond 70. To get a visible thick-and-thin, hold the twist near 0 and near 90 and pass quickly between.
+- **Straight cuts** draw broadside at 0°. At 90° they draw a line as wide as the tip is deep. The usual size 12 flat dried 24 px across at 0°, 18 at 60° and 7 at 90°.
+- **The turn matters most near the edge.** Compare [turning and lifting along one arc](references/figures/brush-turns.png). A filbert can narrow on the turn even though its width changes little with pressure.
 - **Changing twist along a stroke** gives the ribbon of a broad pen: thick on one run, thin on the turn. Use it for grasses, reeds, rigging seen side on, lettering, and the planes of buildings that change direction.
-- **Heads cut at an angle** (`angular`, `dagger`, `sword`) already have their edge turned, so they are thinnest at a twist of about 50 to 60, not 90.
-- **A dab** with a flat head is a bar; twist turns the bar.
+- **Slanted cuts** are narrowest with the cut pointing along the stroke. Use about 63° for `angular`, 59° for `dagger` and 51° for `sword`. Turning further opens the stroke again.
+- **A flat dab** starts as a horizontal bar. Twist turns it. During a pause the blade keeps its direction of travel.
 
 ### Time sets how much paint is left, and where
 
 Give every point a time `t` in seconds, or give none. With none, the brush travels at the stroke's one `speed`.
 
-- **Slow passages leave more paint.** At about 50 pixels per second a stroke leaves roughly a third more than at 250, so it dries darker and wetter.
+- **Slow passages** let a brush feed the paper longer. See [speed by head](references/figures/brush-speed.png) and [timing within a stroke](references/figures/brush-controls.png).
 - **A pause leaves a pool.** Repeat a point with a later time and the brush rests there, still giving up paint: a darker bead where a stroke begins or ends, a bloom if the paper around it is damp. Pause on purpose, at the start of a stem or the foot of a shadow; an unplanned pause shows.
-- **Fast passages break up**, and how soon depends on the head. Above about 500 pixels per second the thin, long or gapped heads (`designer`, `dagger`, `sword`, `rigger`, `comber`) skip and scatter first. Broad full heads (`round`, `flat`, `filbert`, `mop`) stay solid until they are also running dry.
+- **Speed can break a mark.** The effect depends on the load, head and paper. A full brush in a wash can leave a continuous stroke at a speed that breaks a drier one on bare paper.
 - **A flick** is speed and pressure together: start slow and pressed, then cover the last stretch quickly while the pressure falls to almost nothing. It gives the tapered tail of a blade of grass or a twig.
-- **For a large wash, time matters for a different reason:** it must be finished before its first rows lose their shine. Go fast (250 to 300) with a mop or flat wash; it will not break.
+- **For a large wash**, finish before the first rows lose their shine. Try 250 to 300 px/s with a full mop or flat wash and check the joins.
 
 ### Combining them
 
-- **Dry-brush:** laid over (angle 80), light pressure, fairly fast, with a brush that is not full. Any one of these helps; together they are reliable. Try it on the scrap sheet first, because the mark depends on all of these together. A round at angle 50, pressure 0.75, fullness 0.45, strength 5, speed 220 left a clear broken streak. Laid over to 80 or 90 with the rest unchanged, the streak was a third as strong; with light pressure (0.3) as well, it left only specks too pale to read; and from a full brush (0.9) the mark was not broken at all. For a strand of hair that must read as a line, a thin wet stroke of a small round (size 2.4, pressure 0.2 to 0.9 to 0.2) was more dependable.
+- **Broken marks.** Start with the broken column of the head sheet. The size 12 round left clear flecks at 65°, pressure 0.9, water 0.55, strength 4 and 240 px/s. Reduce the angle or add water if you lose too much of the shape. Compare [paper and load](references/figures/brush-effects.png).
 - **A leaf or petal:** `round` or `filbert`, land upright and light, press as you travel, lift off quickly.
 - **A crisp plane:** `flat`, usual angle, steady pressure, twist 0, moderate speed.
-- **A line that thickens round a bend:** `flat` or `dagger`, twist held near 90 on the straight and near 0 through the bend.
+- **A line that thickens round a bend.** Turn a flat from 90° to 0° and back, or a dagger from 59° to 0° and back.
 
 ## Paint strength and the brush load
 

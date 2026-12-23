@@ -76,6 +76,15 @@ class BrushType:
     gaps: float = 0.0  # share of the width where the hairs never meet the paper, as in a fan or a comber
     length: float = 1.0  # length of the hair relative to a round brush of the same width
     hair: str = "red_sable"  # what a head of this shape is usually made of
+    tuft_pitch: float = 0.0  # typical spacing of separate tufts in sheet pixels
+
+    @property
+    def edge_twist(self) -> float:
+        """Twist in degrees that aligns the cut with the stroke. Round heads need no turn."""
+        return math.degrees(math.atan2(1.0, self.slant)) if self.tip < 1 else 0.0
+
+    def tufts(self, size: float) -> int:
+        return max(3, round(2 * size / self.tuft_pitch)) if self.tuft_pitch else 0
 
 
 BRUSH_TYPES: dict[str, BrushType] = {
@@ -88,14 +97,16 @@ BRUSH_TYPES: dict[str, BrushType] = {
         BrushType("rigger", 0.20, 0.60, 2.00, 0.80, 0.02, 0.60, 0.20, length=2.5),
         BrushType("extended_point", 0.20, 0.55, 3.20, 0.85, 0.02, 0.55, 0.20, length=2.5),
         BrushType("mop", 0.20, 0.316, 1.136, 1.00, 0.05, 0.909, 0.583, hair="squirrel", length=1.2),
-        BrushType("stippler", 0.15, 0.20, 0.30, 0.60, 0.25, 1.00, 1.00, gaps=0.6, hair="badger", length=0.4),
+        BrushType(
+            "stippler", 0.15, 0.20, 0.30, 0.60, 0.25, 1.00, 1.00, gaps=0.6, hair="badger", length=0.4, tuft_pitch=2.0
+        ),
         # Flat heads with a square end.
         BrushType("flat", 0.06, 0.10, 1.00, 0.90, 0.15, 0.95, 1.00, tip=0.3, length=1.2),
         BrushType("bright", 0.06, 0.08, 0.60, 0.85, 0.20, 1.00, 1.00, tip=0.35, length=0.6),
         BrushType("flat_wash", 0.15, 0.10, 0.90, 1.10, 0.05, 0.90, 0.70, tip=0.3, hair="squirrel", length=1.2),
         BrushType("hake", 0.10, 0.05, 1.00, 1.10, 0.05, 0.90, 0.90, tip=0.2, hair="goat"),
-        BrushType("comber", 0.08, 0.10, 0.70, 0.85, 0.12, 0.95, 1.00, tip=0.3, gaps=0.5),
-        BrushType("fan", 0.20, 0.05, 0.35, 0.70, 0.10, 0.90, 1.00, tip=0.12, gaps=0.45),
+        BrushType("comber", 0.08, 0.10, 0.70, 0.85, 0.12, 0.95, 1.00, tip=0.3, gaps=0.5, tuft_pitch=5.0),
+        BrushType("fan", 0.20, 0.05, 0.35, 0.70, 0.10, 0.90, 1.00, tip=0.12, gaps=0.55, tuft_pitch=3.5),
         # Flat heads cut at an angle.
         BrushType("angular", 0.06, 0.15, 0.90, 0.90, 0.12, 0.95, 0.90, tip=0.3, slant=0.5),
         BrushType(
@@ -175,13 +186,19 @@ class Brush:
         """How far the brush is laid over from its usual hold: -1 upright on its tip, +1 flat on its side."""
         return (angle - USUAL_ANGLE) / USUAL_ANGLE
 
-    def radius(self, pressure: np.ndarray, angle: float = USUAL_ANGLE) -> np.ndarray:
+    def tip_depth(self, angle: float) -> float:
+        """Lowering a blade brings more of its face onto the paper."""
         lean = self.lean(angle)
+        tip = self.brush_type.tip
+        return (tip + (1.0 - tip) * max(lean, 0.0)) * (1.0 + 0.4 * min(lean, 0.0))
+
+    def radius(self, pressure: np.ndarray, angle: float | np.ndarray = USUAL_ANGLE) -> np.ndarray:
         width = 1.0
         if self.brush_type.tip >= 1.0:
             # A round head laid over meets the paper along the length of its hair, so the longer
             # the hair the broader the mark; stood upright, only its point touches.
-            width = 1.0 + (0.42 * self.brush_type.length * lean if lean > 0 else 0.3 * lean)
+            lean = (angle - USUAL_ANGLE) / USUAL_ANGLE
+            width = 1.0 + np.where(lean > 0, 0.42 * self.brush_type.length, 0.3) * lean
         return self.size * (1.0 - self.taper * (1.0 - pressure)) * width
 
     def contact(self, pressure: float, speed: float, angle: float = USUAL_ANGLE, twist: float = 0.0) -> Contact:
@@ -199,13 +216,7 @@ class Brush:
         # thick paint, or is dragged on its side, the hairs part; pressing them to the paper closes them a little.
         parting = 0.95 - 2.0 * fullness + 0.25 * haste + 0.6 * self.solids - 0.2 * pressure + 0.5 * over
         parting = min(0.9, max(0.0, parting))
-        tip = kind.tip
-        if tip < 1.0:
-            # A flat head lowered toward the paper meets it with more of its face; upright, with its edge alone.
-            tip = (tip + (1.0 - tip) * over) * (1.0 - 0.4 * upright)
-        # The edge of a flat head can be turned to the direction of travel. A head cut at an
-        # angle is one whose edge is already turned.
-        turn = math.radians(twist) + (math.atan(kind.slant) if twist else 0.0)
+        tip = self.tip_depth(angle) if kind.tip < 1.0 else None
         target = depth * fullness**0.6 * (0.6 + 0.4 * pressure) * (0.4 + 0.6 * thin)
         # A full brush rides on its own bead of paint; a damp one pressed to the paper sweeps it along.
         push = min(1.0, kind.sweep * hair.spring * (1.0 + 0.3 * over)) * (0.3 + 0.7 * pressure) * (1.0 - 0.7 * fullness)
@@ -214,8 +225,8 @@ class Brush:
             softness=min(0.6, kind.softness + hair.softness),
             tip=tip,
             rounded=kind.rounded,
-            slant=0.0 if twist else kind.slant,
-            twist=turn if tip < 1.0 else 0.0,
+            slant=kind.slant,
+            twist=math.radians(twist) if tip is not None else 0.0,
             target_depth=target,
             # The suction of the hairs rises steeply as they empty: a drained brush draws up a film
             # far thinner than the one it would lay.
@@ -232,6 +243,7 @@ class Brush:
             uptake=(1.0 - fullness) ** 2,
             # A fan or a comber has gaps between its hairs however full it is.
             splay=min(0.9, max(kind.gaps, self.clumping * parting)),
+            tufts=kind.tufts(self.size),
             streaking=min(0.5, 0.3 * self.clumping),
         )
 
@@ -241,12 +253,23 @@ HAIR_POSITIONS = 64
 CLUMP_WIDTHS = ((6.0, 0.5), (2.5, 0.5))
 
 
-def arrange_hairs(size: float, seed: int) -> list[float]:
+def arrange_hairs(size: float, seed: int, head: BrushType = BRUSH_TYPES["round"]) -> list[float]:
     """Return how closely the hairs hold together across a brush of this size.
 
     The values are evenly spread over [0, 1], so a splay of 0.3 parts the loosest 30% of the width.
     """
     chance = np.random.default_rng(seed)
+    if count := head.tufts(size):
+        if head.tip == 1.0:
+            # The separate tufts of a stippler end all over its face, not along a single edge.
+            return (chance.permutation(count**2) / (count**2 - 1)).tolist()
+        # A comb or fan has permanent gaps. Vary their spacing with each load while keeping
+        # the tufts distributed across the blade. Ordinary clumps can all fall at one end.
+        gaps = np.linspace(0, 1, count + 1)
+        gaps[1:-1] += chance.uniform(-0.25, 0.25, count - 1) / count
+        positions = np.linspace(0, 1, max(HAIR_POSITIONS, count * 5))
+        phase = np.interp(positions, gaps, np.arange(count + 1))
+        return (2 * np.abs(phase - np.rint(phase))).tolist()
     positions = np.linspace(0.0, 1.0, HAIR_POSITIONS)
     profile = np.zeros(HAIR_POSITIONS)
     for width, weight in CLUMP_WIDTHS:
@@ -360,10 +383,19 @@ def trace_journey(journey: Journey, smooth: bool, speed: float, dwell: float) ->
         pieces, piece_times = [], []
         for i in range(len(controls) - 1):
             p0, p1, p2, p3 = padded[i : i + 4]
-            pieces.append(
-                0.5
-                * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t**2 + (3 * p1 - p0 - 3 * p2 + p3) * t**3)
-            )
+            if np.array_equal(p1[:2], p2[:2]):
+                # A pause can change the hold. The tangents of the adjoining curves must not move the point.
+                pieces.append(p1 + (p2 - p1) * t)
+            else:
+                pieces.append(
+                    0.5
+                    * (
+                        2 * p1
+                        + (p2 - p0) * t
+                        + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t**2
+                        + (3 * p1 - p0 - 3 * p2 + p3) * t**3
+                    )
+                )
             if times is not None:
                 piece_times.append(times[i] + (times[i + 1] - times[i]) * steps)
         controls = np.vstack((*pieces, controls[-1:]))

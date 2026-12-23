@@ -9,38 +9,22 @@ Usage: preview_pass.py <reference> <output> --sheet W,H [--origin x,y] [--region
 
 --origin is the full-sheet coordinate of the pass's own origin (for a study pass on a cropped sheet).
 --alpha is how opaque each mark is drawn, from 0 to 255.
-The overlay is a planning aid: it shows where paint will land and how wide, not how it will flow.
+The overlay reads the head and hair definitions embedded in the skill’s original brush-shapes.png.
+Use a trial on the rig to see gaps between tufts, dry-brush skips, wet spread and changes of colour.
 """
 
 import argparse
 import json
 import math
+from functools import cache
+from itertools import pairwise
+from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-# Painted width as a multiple of size, measured on the harness: width = size * (base + slope * pressure). It is the
-# span of the mark, gaps between the hairs included, with the head's usual hair and a flat head laid broad side on.
-WIDTH = {
-    "spotter": (0.9, 1.2),
-    "round": (0.54, 1.63),
-    "designer": (0.3, 1.8),
-    "rigger": (0.9, 1.2),
-    "extended_point": (0.9, 1.2),
-    "mop": (1.43, 0.75),
-    "stippler": (1.27, 0.49),
-    "flat": (1.85, 0.31),
-    "bright": (1.87, 0.25),
-    "flat_wash": (1.88, 0.31),
-    "hake": (1.98, 0.21),
-    "comber": (1.33, 0.7),
-    "fan": (1.4, 0.65),
-    "angular": (1.77, 0.37),
-    "dagger": (0.5, 1.6),
-    "sword": (0.2, 1.9),
-    "filbert": (1.43, 0.75),
-    "cats_tongue": (0.9, 1.2),
-    "oval_wash": (1.5, 0.67),
-}
+CORNERS = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+OVAL = tuple((math.cos(i * math.tau / 24), math.sin(i * math.tau / 24)) for i in range(24))
+
 MASK_COLOUR = (255, 214, 0)
 MASK_LIGHTEST_SHARE = 0.15  # the harness lays a mask line at no pressure this share of its full width
 PEN_LIGHTEST_SHARE = 0.15  # and draws a pen line at no pressure this share of its full width, but never under a pixel
@@ -60,13 +44,33 @@ TINT = {
 }
 
 
-def painted_width(brush: str, size: float, pressure: float) -> float:
-    """The width a head of this size paints at this pressure. A head with no measured width is refused: a guessed
-    width spaces rows wrongly, leaving seams between them or overlaps."""
-    if brush not in WIDTH:
-        raise SystemExit(f"no painted width is known for the {brush!r} head: measure it and add it to WIDTH")
-    base, slope = WIDTH[brush]
-    return size * (base + slope * pressure)
+@cache
+def brush_definitions() -> tuple[dict, dict]:
+    """Use the same dimensions that produced the skill's reference, including alternate hairs."""
+    path = Path(__file__).resolve().parents[1] / "references" / "figures" / "brush-shapes.png"
+    try:
+        with Image.open(path) as sheet:
+            study = json.loads(sheet.info["watercolor"])
+        return study["heads"], study["hairs"]
+    except (OSError, KeyError, ValueError, TypeError) as error:
+        raise SystemExit(f"Restore the original brush sheet at {path} to preview brush widths") from error
+
+
+def painted_width(brush: str, size: float, pressure: float, hair: str = "") -> float:
+    """Estimate the span of a broadside pull, including the spaces between tufts."""
+    heads, hairs = brush_definitions()
+    if brush not in heads:
+        raise SystemExit(f"no painted width is known for the {brush!r} head")
+    head = heads[brush]
+    hair = hair or head["hair"]
+    if hair not in hairs:
+        raise SystemExit(f"unknown hair {hair!r}")
+    taper = min(0.95, head["taper"] * hairs[hair]["point"])
+    width = 2 * size * (1 - taper * (1 - pressure))
+    # Half a gap at each outer edge is outside the painted span.
+    if pitch := head["tuft_pitch"]:
+        width *= 1 - head["gaps"] / max(3, round(2 * size / pitch))
+    return width
 
 
 def tint(name: str) -> tuple[int, int, int]:
@@ -93,11 +97,11 @@ def mixed_tint(pigments: dict[str, float]) -> tuple[int, int, int]:
     return red, green, blue
 
 
-def half_width(action: dict, brush: str, size: float, pressure: float) -> float:
+def half_width(action: dict, brush: str, size: float, pressure: float, hair: str = "") -> float:
     """Half the width of the mark an action leaves at this pressure: a stroke's is the brush in hand's."""
     kind = action["action"]
     if kind == "stroke":
-        return painted_width(brush, size, pressure) / 2
+        return painted_width(brush, size, pressure, hair) / 2
     if kind == "pen":
         return max(0.5, action["width"] * (PEN_LIGHTEST_SHARE + (1 - PEN_LIGHTEST_SHARE) * pressure) / 2)
     if kind == "mask":
@@ -114,6 +118,9 @@ def catmull_rom(points, steps=8):
         p0, p1, p2, p3 = padded[index - 1 : index + 3]
         for step in range(steps):
             t = step / steps
+            if p1[:2] == p2[:2]:
+                curve.append(tuple(a + t * (b - a) for a, b in zip(p1, p2, strict=True)))
+                continue
             curve.append(
                 tuple(
                     0.5
@@ -123,41 +130,74 @@ def catmull_rom(points, steps=8):
                         + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t * t
                         + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t * t * t
                     )
-                    for k in range(3)
+                    for k in range(len(p1))
                 )
             )
     curve.append(points[-1])
     return curve
 
 
-def path_points(action: dict, default_pressure: float, smooth: bool) -> list[tuple[float, float, float]]:
+def held_points(action: dict, default_pressure: float, smooth: bool) -> list[tuple[float, float, float, float, float]]:
     points = []
     for point in action["path"]:
         if isinstance(point, dict):
-            points.append((point["x"], point["y"], point.get("pressure", default_pressure)))
+            twist = point.get("twist", 0)
+            if not isinstance(twist, (int, float)) or not -90 <= twist <= 90:
+                raise SystemExit("twist must be between -90 and 90 degrees")
+            points.append(
+                (
+                    point["x"],
+                    point["y"],
+                    point.get("pressure", default_pressure),
+                    point.get("angle", 45),
+                    twist,
+                )
+            )
         else:
-            points.append((point[0], point[1], point[2] if len(point) > 2 else default_pressure))
-    if len(points) > 1 and action.get("smooth", smooth):
-        points = catmull_rom(points)
+            points.append((point[0], point[1], point[2] if len(point) > 2 else default_pressure, 45, 0))
+    if action.get("smooth", smooth):
+        # A spline can overshoot between valid controls. Bound it before counting the steps of a turn.
+        return [(x, y, p, a, max(-90, min(90, t))) for x, y, p, a, t in catmull_rom(points)]
     return points
 
 
-def trail(view, centres, fill):
-    """Draw discs of the given radius at each centre (view pixels) and between neighbours, on a layer over `view`."""
+def path_points(action: dict, default_pressure: float, smooth: bool) -> list[tuple[float, float, float]]:
+    return [(x, y, p) for x, y, p, _, _ in held_points(action, default_pressure, smooth)]
+
+
+def trail(view, centres, fill, brush):
+    """Sweep the head over the path. A resting blade keeps the last direction of travel."""
+    if not centres:
+        return view
     layer = Image.new("RGBA", view.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    previous = None
-    for px, py, radius in centres:
-        draw.ellipse([px - radius, py - radius, px + radius, py + radius], fill=fill)
-        if previous:
-            qx, qy, previous_radius = previous
-            steps = max(2, int(((px - qx) ** 2 + (py - qy) ** 2) ** 0.5 / 2))
-            for step in range(1, steps):
-                t = step / steps
-                r = previous_radius + (radius - previous_radius) * t
-                cx, cy = qx + (px - qx) * t, qy + (py - qy) * t
-                draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
-        previous = (px, py, radius)
+    heading = math.pi / 2
+    head = brush_definitions()[0][brush] if brush else None
+    if len(centres) == 1:
+        centres = centres * 2
+    for start, end in pairwise(centres):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        if dx or dy:
+            heading = math.atan2(dy, dx)
+        steps = max(1, math.ceil(math.hypot(dx, dy)), math.ceil(abs(start[4] - end[4]) / 5))
+        for step in range(steps + 1):
+            t = step / steps
+            x, y, radius, angle, twist = (a + (b - a) * t for a, b in zip(start, end, strict=True))
+            lean = max(-1, min(1, (angle - 45) / 45))
+            if head is None or head["tip"] == 1:
+                if head:
+                    radius *= 1 + (0.42 * head["length"] if lean > 0 else 0.3) * lean
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=fill)
+                continue
+            tip, slant, rounded = head["tip"], head["slant"], head["rounded"]
+            tip = (tip + (1 - tip) * max(0, lean)) * (1 + 0.4 * min(0, lean))
+            turn = heading + math.radians(twist)
+            u, v = radius * math.cos(turn), radius * math.sin(turn)
+            outline = [
+                (x - edge * v + (depth * tip - edge * slant) * u, y + edge * u + (depth * tip - edge * slant) * v)
+                for edge, depth in (OVAL if rounded else CORNERS)
+            ]
+            draw.polygon(outline, fill=fill)
     return Image.alpha_composite(view, layer)
 
 
@@ -190,14 +230,14 @@ def main() -> None:
     )
 
     count = 0
+    brush, size, hair, colour = "round", 8, "", (0, 0, 0)
     for path in arguments.passes:
-        brush, size, colour = "round", 8, (0, 0, 0)
         with open(path) as handle:
             actions = json.load(handle)
         for action in actions:
             kind = action["action"]
             if kind == "load":
-                brush, size = action["brush"], action["size"]
+                brush, size, hair = action["brush"], action["size"], action.get("hair", "")
                 colour = mixed_tint(action.get("pigments") or {})
                 continue
             if kind not in ("stroke", "pen", "mask", "pencil", "draw") or action.get("sheet") == "scrap":
@@ -215,8 +255,8 @@ def main() -> None:
             default_pressure = 0.7 if kind in ("stroke", "draw") else 1.0
             # A pencil or dry stick lifted to pressure 0 marks nothing, so one action can hold several separate lines.
             lifts = kind in ("pencil", "draw")
-            runs: list[list[tuple[float, float, float]]] = [[]]
-            for x, y, pressure in path_points(action, default_pressure, smooth=kind != "draw"):
+            runs: list[list[tuple[float, float, float, float, float]]] = [[]]
+            for x, y, pressure, angle, twist in held_points(action, default_pressure, smooth=kind != "draw"):
                 if lifts and pressure <= 0:
                     runs.append([])
                     continue
@@ -224,11 +264,13 @@ def main() -> None:
                     (
                         (x + origin_x - x0) * zoom,
                         (y + origin_y - y0) * zoom,
-                        half_width(action, brush, size, pressure) * zoom,
+                        half_width(action, brush, size, max(0, min(1, pressure)), hair) * zoom,
+                        angle,
+                        twist,
                     )
                 )
             for centres in runs:
-                view = trail(view, centres, fill + (arguments.alpha,))
+                view = trail(view, centres, fill + (arguments.alpha,), brush if kind == "stroke" else "")
 
     view.convert("RGB").save(arguments.output)
     print(f"{arguments.output}: {count} marks drawn over region {x0},{y0},{x1},{y1}")

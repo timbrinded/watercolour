@@ -7,6 +7,7 @@ earlier keeps flowing and drying while later strokes are made.
 import math
 import random
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -133,7 +134,7 @@ class Studio:
             min(float(pigments.get(name, 0.0)) * pigment_share, STRONGEST_CONCENTRATION) for name in self.palette
         ]
         # The hairs settle differently each time the brush is charged.
-        hairs = arrange_hairs(size, chance.getrandbits(32))
+        hairs = arrange_hairs(size, chance.getrandbits(32), BRUSH_TYPES[type_name])
         brush = Brush(type_name, size, concentration, reservoir=0.0, hairs=hairs, hair=hair)
         brush.reservoir = min(water * water_share, 1.0) * brush.capacity
         held = self.brush
@@ -176,15 +177,39 @@ class Studio:
         traced = trace_journey(path, smooth, speed, dwell)
         concentration = self._tensor(brush.concentration)
         hairs = self._tensor(brush.hairs)
+        if brush.brush_type.tuft_pitch and brush.brush_type.tip == 1.0:
+            # Saved profiles are flat lists, including the 64 samples in older paintings.
+            hairs = hairs.reshape(math.isqrt(len(hairs)), -1)
         on_tip = torch.zeros_like(concentration)  # wet paint riding on the tip of the brush
         reached = torch.zeros_like(sheet.water, dtype=torch.bool)  # cells this stroke has reached
         dt = self._time_step
-        for step in range(max(1, round(float(traced[-1, TIME]) / dt))):
-            piece = journey_between(traced, step * dt, (step + 1) * dt)
+        # Round the duration on the sheet's clock, but divide the entire journey among those ticks.
+        # Cutting off a fraction of a tick can lose the whole tip of a fast flick.
+        duration = float(traced[-1, TIME])
+        steps = max(1, round(duration / dt))
+        span = duration / steps
+        heading = (0.0, 1.0)  # a flat dab lies horizontally until travel sets its direction
+        for step in range(steps):
+            piece = journey_between(traced, step * span, (step + 1) * span)
             pressure, angle, twist = (float(piece[:, column].mean()) for column in (PRESSURE, ANGLE, TWIST))
-            travelled = float(np.linalg.norm(np.diff(piece[:, :2], axis=0), axis=1).sum())
-            radii = brush.radius(piece[:, PRESSURE], angle)
-            contact = brush.contact(pressure, travelled / dt, angle, twist)
+            segments = np.diff(piece[:, :2], axis=0)
+            lengths = np.linalg.norm(segments, axis=1)
+            # A pause can begin partway through this tick. Its final samples are then
+            # stationary, so remember the direction of the last segment that moved.
+            moving = np.flatnonzero(lengths > 1e-6)
+            if moving.size:
+                last = moving[-1]
+                dx, dy = segments[last] / lengths[last]
+                heading = (float(dx), float(dy))
+            radii = brush.radius(piece[:, PRESSURE], piece[:, ANGLE])
+            contact = brush.contact(pressure, float(lengths.sum()) / span, angle, twist)
+            # A quick flick can take a single clock tick. Exchange paint once, but follow
+            # the change of hold along the path just as we follow the change of pressure.
+            holds = piece[:, ANGLE : TWIST + 1]
+            if contact.tip is not None and (np.ptp(holds, axis=0) > 1e-7).any():
+                middles = (holds[:-1] + holds[1:]) * 0.5
+                blade = [(brush.tip_depth(a), math.radians(t)) for a, t in middles]
+                contact = replace(contact, blade=self._tensor(blade))
             used, pigment_out, on_tip = sheet.apply_brush(
                 self._tensor(piece[:, :2]),
                 self._tensor(radii),
@@ -194,6 +219,7 @@ class Studio:
                 hairs,
                 on_tip,
                 reached,
+                heading,
             )
             pigment_held = (concentration * brush.reservoir - pigment_out).clamp(min=0)
             brush.reservoir = min(max(brush.reservoir - used, 0.0), brush.capacity)

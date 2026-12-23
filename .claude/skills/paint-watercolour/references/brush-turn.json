@@ -1,0 +1,39 @@
+[
+  {
+    "action": "load",
+    "brush": "sword",
+    "size": 12,
+    "water": 1,
+    "pigments": {
+      "cobalt_blue": 2.2
+    }
+  },
+  {
+    "action": "stroke",
+    "path": [
+      {
+        "x": 30,
+        "y": 71,
+        "pressure": 1,
+        "twist": 51
+      },
+      {
+        "x": 96,
+        "y": 56,
+        "pressure": 1,
+        "twist": 0
+      },
+      {
+        "x": 162,
+        "y": 71,
+        "pressure": 1,
+        "twist": 51
+      }
+    ],
+    "speed": 165,
+    "smooth": true
+  },
+  {
+    "action": "dry"
+  }
+]

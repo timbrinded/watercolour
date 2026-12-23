@@ -1,6 +1,6 @@
 """Watercolor painting simulator and harness."""
 
-ENGINE_VERSION = "0.16.0"
+ENGINE_VERSION = "0.17.0"
 
 
 def main() -> None:

@@ -4,14 +4,13 @@ Read this before making or filling a shape from an idea, before using a brush he
 
 ## A mark has a shape before it has a texture
 
-Every head leaves its own footprint, whatever else it does. `figures/brush-shapes.png`, beside this file, shows all nineteen: a pressed stroke, a single press, and a stroke from a nearly dry brush. Look at it before choosing a head.
+Compare the [dry marks of all nineteen heads](figures/brush-shapes.png). Look along one row from press to pull to swell. Which ends belong to the shape in front of you? Then check how much survives on wet paper. [Brush marks](brush-marks.md) gives the holds and the other trial sheets.
 
-- **Round-headed brushes** (`round`, `mop`, `oval_wash`, `filbert`, `cats_tongue`, and the pointed ones) end in a curve or a point. Pressed once they leave a disc; pressed and lifted along a path, a leaf.
-- **Flat-headed brushes** (`flat`, `bright`, `flat_wash`, `hake`, `comber`, `fan`, `angular`) end square. Pressed once they leave a bar; dragged, a band with cut ends, however broken or streaked the band is.
+- A `round`, `spotter`, `designer`, `rigger`, `extended_point` or `mop` presses a disc. The designer narrows readily, the mop stays broad. A `stippler` prints scattered tufts across a disc.
+- The rounded blades `filbert`, `cats_tongue` and `oval_wash` press ovals. They turn like flats. A cat’s tongue narrows further under light pressure than a filbert.
+- `flat`, `bright`, `flat_wash` and `hake` cut square ends. A `comber` or `fan` leaves gaps within the same band. `angular`, `dagger` and `sword` cut a slant. Turning the cut and lifting the brush make [different tapers](figures/brush-turns.png).
 
-So choose the head by the shape the subject has, and only then by its texture. Things that grow or flow (water, cloud, foliage, stone, flesh, fur) are made of curves: paint them with round heads on curved, smoothed paths. Things that are made or cut (walls, planks, hulls, windows) have corners: a flat lays one in a stroke.
-
-This is easy to get wrong when a head is picked from a list of effects. A whole study of the sea was painted with a comber, a hake and a stiff flat because their entries promise streaks and broken marks. They gave the streaks, and every mark was a box: falling water read as a fringe, the wall of a wave as a fence, the level sea as bricks. The same broken mark comes from a round brush laid over on its side (in the table below), with ragged ends in place of cut ones. Rock is grown, not cut: its planes are laid with a round too.
+In a sea study the comber gave the right streaks, but the repeated square ends made the falling water look like a fringe and the level sea like bricks. A round laid over on a curve can give broken colour with a ragged end. A flat can give a sharp plane in a rock. Choose by the outline the passage needs.
 
 ## See a new mark alone before you use it
 
@@ -26,6 +25,8 @@ Two things follow. Paint on a sheet you can see: a sheet 400 wide is shown at tw
 
 ## Marks that make one thing together
 
+Look at the [groups of strokes](figures/brush-groups.png). The comber and the round follow the same paths in the first two rows. Compare the shape of the white gaps as well as the blue marks. The last column shows what happens at each crossing when the earlier stroke has dried.
+
 Strata in a rock, ripples on water, leaves on a branch and hairs in a coat are each several marks making one thing, and marks laid evenly read as a pattern before they read as the thing: bars, stripes, a fringe. Make them unequal in size, in length and in the gaps between them, break the symmetry between one side of the picture and the other, and when it still reads as a pattern use fewer and larger shapes. Round marks do not save it: like bars in rows and even stripes are a pattern whatever their ends are.
 
 ## Shapes one stroke makes
@@ -34,9 +35,9 @@ Strata in a rock, ripples on water, leaves on a branch and hairs in a coat are e
 |---|---|
 | A disc | One press of a `round` or `mop` whose `size` is the disc's radius, at pressure 1. The mop's disc is wetter and softer. |
 | A lumpy mass (cloud, foliage, foam) | Several presses of unequal sizes, overlapping while wet. The edge is scalloped. |
-| A leaf, a pebble, any long shape | One stroke down its length with a round about as wide as half the shape, pressed in the middle and lifted at both ends, `smooth`. |
+| A leaf, a pebble, any long shape | One stroke down its length with a round whose `size` is half the width of the shape, pressed in the middle and lifted at both ends, `smooth`. |
 | A crescent | The same stroke on a curved path. |
-| A reed, a tapering line | A small round, the pressure falling to nothing. |
+| A reed, a tapering line | A small round or designer with falling pressure. A little width remains at zero pressure. |
 | A broken, sparkling mark | A `round` laid over (`angle` about 75), strong paint (about 5 in all), fullness 0.6, firm pressure. It leaves flecks along the path with ragged ends. With little paint or light pressure it leaves almost nothing, and the first try usually does. |
 | A plank, a wall, a band with corners | One straight stroke of a `flat`, `smooth` false. |
 
