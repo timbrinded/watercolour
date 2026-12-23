@@ -18,7 +18,7 @@ For faster washes and colour mixing the engine compiles a small set of kernels o
 uv tool install git+https://github.com/timbrinded/watercolour
 ```
 
-That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.16.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
+That installs the newest commit on `main`. To install a release, name its tag, for example `git+https://github.com/timbrinded/watercolour@v0.17.0`. Each [release](https://github.com/timbrinded/watercolour/releases) lists what changed since the one before and carries a wheel and a source archive.
 
 To try it once without installing anything:
 
@@ -41,6 +41,10 @@ npx -y skills add https://github.com/timbrinded/watercolour -g -y
 ```
 
 Inside a clone the skill is found automatically and needs no installing. The skill teaches the painting; the `watercolor` command above must be installed as well.
+
+## Brush reference
+
+Compare [all nineteen heads on dry and wet paper](.claude/skills/paint-watercolour/references/figures/brush-shapes.png) or [choose a trial by the mark you need](.claude/skills/paint-watercolour/references/brush-marks.md). The [brush guide](docs/brushes.md) covers the nine hairs, the controls and how to repeat a trial.
 
 ## Painting
 
@@ -185,7 +189,7 @@ The [wet-in-wet guide](.claude/skills/paint-watercolour/references/wet-in-wet.md
 
 ## Trials and tests
 
-These need a clone of the repository.
+These need a clone of the repository. To paint just the head sheet, run `uv run python trials/brush_trials.py heads`. Omit `heads` to rebuild every brush sheet with replayable passes and dry measurements. For the separate survey of wet contact, run `uv run python trials/brush_survey.py`.
 
 ```bash
 uv run python trials/engine_trials.py

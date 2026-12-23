@@ -32,7 +32,7 @@ A pass is a JSON file holding a list of actions, carried out in order.
 |---|---|---|
 | `load` | `brush`, `hair`, `size`, `pigments`, `water`, `rinse` | `size` is the radius in pixels, 0.5 to 80. `pigments` maps paint names to amounts totalling at most 8. `water` is how full the brush is, 0 to 1. With `"rinse": false` the new mix is added to what the same brush already holds. |
 | `drain` | `water` | Touch the brush to a cloth. This caps its fullness (0 to 1), keeping the mix at the same strength. It takes one second on every sheet, enough for a current to carry paint past a join. For a fresh brush, setting `water` on `load` takes no time and allows the usual small variation between loads. |
-| `stroke` | `path`, `speed`, `smooth`, `dwell`, `sheet` | Each point of `path` is `[x, y]`, `[x, y, pressure]`, or a mapping with `x` and `y` and any of `pressure` (0 to 1, default 0.7), `angle` (0 upright to 90 laid flat, default 45), `twist` (-90 to 90 degrees, flat heads only, default 0) and `t` (seconds). Either every point gives `t` or none does; times must not run backward, and a stroke lasts at most 120 seconds. Without times the brush travels at `speed` pixels per second (default 120). `smooth` curves the path, and everything set along it, through its points. A single point is a dab held for `dwell` seconds (default 0.3, at most 10); a longer dwell releases more water. |
+| `stroke` | `path`, `speed`, `smooth`, `dwell`, `sheet` | Each point of `path` is `[x, y]`, `[x, y, pressure]`, or a mapping with `x` and `y` and any of `pressure` (0 to 1, default 0.7), `angle` (0 upright to 90 laid flat, default 45), `twist` (-90 to 90 degrees, flat heads only, default 0) and `t` (seconds). Either every point gives `t` or none does; times must not run backward, and a timed stroke lasts at most 120 seconds. Repeat a position with a later `t` to rest the brush without changing direction. Without times the brush travels at `speed` pixels per second (default 120). `smooth` curves the path, and everything set along it, through its points. A single point is a dab held for `dwell` seconds (default 0.3, at most 10); a longer dwell releases more water. |
 | `blot` | `path`, `radius`, `sheet` | Radius 1 to 80. Takes up most surface water and loose pigment. |
 | `pencil` | `path`, `darkness`, `radius`, `smooth`, `sheet` | Each point is `[x, y]` or `[x, y, pressure]`; a point with no pressure is drawn at full pressure. `darkness` (default 0.6) is more than 0 and at most 2.5 (0.12.0; before, unchecked); `radius` (0.5 to 10, default 0.9, 0.12.0) is the half-width at full pressure, and lifting narrows the line to half and fades it. Lines drawn over one another build tone. Allowed only until paint first touches the painting, unless it was started with `--pencil-after-paint`: then pencil on dried paint lies on the paint, under any paint laid later, and takes nowhere paint is still wet. Pencil drawn over masking fluid comes away with it. Does not count against the budget. `dry-media.md` has the darkness of each setting. |
 | `erase` | `path`, `radius`, `sheet` | Removes pencil from bare paper; pencil under or on paint is out of its reach (0.12.0). Allowed only until paint first touches the painting, even with `--pencil-after-paint`. |
@@ -65,7 +65,7 @@ Each load picks up slightly more or less pigment and water than asked for, as a 
 
 ## Brushes
 
-A brush is the shape of its head, the hair it is made of, and its size. `hair` is optional; left out, the head is made of the hair usual for its shape. The full guide, with a chart of every mark, is `docs/brushes.md`.
+A brush is the shape of its head, the hair it is made of, and its size. `hair` is optional; left out, the head is made of the hair usual for its shape. Use the [brush sheets](brush-marks.md) to compare dry marks and see the settings behind them.
 
 | Shape | Head | Use |
 |---|---|---|
@@ -97,11 +97,11 @@ A brush is the shape of its head, the hair it is made of, and its size. `hair` i
 | `squirrel` | more than twice a sable | Very soft; lays a lot of water, soft edge. |
 | `goat` | nearly twice a sable | Soft, no point; for washes. |
 | `badger` | little | Stiff; breaks the mark up. |
-| `golden_synthetic` | least | Springy; runs dry and streaks soonest. |
+| `golden_synthetic` | less than sable | Springy, with a quick release. |
 | `synthetic_sable` | slightly less than sable | Behaves as sable. |
 | `synthetic_squirrel` | nearly twice a sable | Behaves as squirrel. |
 
-A brush that is running dry, moving fast, or carrying thick paint parts into clumps and leaves streaks along the stroke; on paper that already has a film of water even a thick load goes on unbroken. A full brush presses paint along less than a damp one does. A damp brush also carries wet paint on its tip and gives it back further along the stroke, and the emptier it is the more of that paint it keeps: this is why a brush at about 0.6 blends and one at 0.2 lifts. The edge of a flat head is square to its direction of travel unless `twist` turns it.
+A brush that is running dry, moving fast, or carrying thick paint parts into clumps and leaves streaks along the stroke; on paper that already has a film of water even a thick load goes on unbroken. A full brush presses paint along less than a damp one does. A damp brush also carries wet paint on its tip and gives it back further along the stroke, and the emptier it is the more of that paint it keeps: this is why a brush at about 0.6 blends and one at 0.2 lifts. At zero `twist` a straight blade sits across its travel. `angular`, `dagger` and `sword` have diagonal cuts. To put each cut along the stroke, turn it about 63°, 59° or 51° respectively. A round head ignores `twist`.
 
 ## Paints
 

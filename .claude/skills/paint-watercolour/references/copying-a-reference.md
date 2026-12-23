@@ -31,7 +31,7 @@ Run them with the Python the harness uses, because two of them read its pigment 
 |---|---|
 | `reference_grid.py` | The reference scaled to the sheet, with a labelled grid, whole or as an enlarged crop. Read every coordinate off this. |
 | `measure.py` | Mean colour and value at sheet coordinates in any image: the reference, a `look`, a study. |
-| `preview_pass.py` | The strokes, pen lines, pencil and masking fluid of a pass drawn over the reference at the width each will paint, clear water in cyan. |
+| `preview_pass.py` | Plan the position and width of strokes, pen, pencil and masking fluid. The overlay uses the head and hair definitions in the original `brush-shapes.png` and follows angle and twist. Clear water is cyan. Check spread and gaps on scrap. |
 | `compare.py` | A `look` beside the same region of the reference at one scale. |
 | `value_difference.py` | The sheet against the reference: a map (red where it is too dark, blue where too light) and the three scores. |
 | `measured_layers.py` | A pass of rows laying, with one brush, what the sheet still lacks. |

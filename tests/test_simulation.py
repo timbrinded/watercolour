@@ -2,10 +2,12 @@
 
 import dataclasses
 import math
+from copy import deepcopy
 
 import pytest
 import torch
 
+from watercolor.brushes import journey_between, trace_journey
 from watercolor.paper import generate_paper
 from watercolor.pigments import PIGMENTS
 from watercolor.simulation import MASK_SEALED, Sheet
@@ -204,6 +206,33 @@ def test_shape_of_the_head_sets_how_a_stroke_ends(studio: Studio) -> None:
     assert (float(angular[upper]) > 0.1) != (float(angular[lower]) > 0.1)
 
 
+@pytest.mark.parametrize(("head", "twist"), [("round", 0), ("sword", -48)])
+def test_raised_paper_does_not_clip_a_large_press(studio: Studio, head: str, twist: int) -> None:
+    sheet = studio.sheets["painting"]
+    sheet.cockle.fill_(1)
+    sheet.tooth.fill_(1)
+    studio.load_brush(head, 36, {"french_ultramarine": 1}, 1)
+    brush = studio.brush
+    assert brush is not None
+    contact = brush.contact(1, 0, twist=twist)
+
+    def footprint(margin: float) -> torch.Tensor:
+        press = torch.zeros_like(sheet.water)
+        rows, columns, coverage = sheet._coverage(
+            press.new_tensor([[64, 64]]),
+            press.new_tensor([brush.size]),
+            contact.softness,
+            irregular=True,
+            margin=margin,
+            contact=contact,
+            heading=press.new_tensor([1, 0]),
+        )
+        press[rows, columns] = coverage
+        return press
+
+    torch.testing.assert_close(footprint(0), footprint(10))
+
+
 def test_comber_leaves_bare_lines_even_when_full(studio: Studio) -> None:
     # A comber's hairs stand apart whatever it holds; a flat brush of the same size lays an unbroken band.
     def emptiest_line(kind: str) -> float:
@@ -212,6 +241,36 @@ def test_comber_leaves_bare_lines_even_when_full(studio: Studio) -> None:
 
     assert emptiest_line("flat") > 0.6
     assert emptiest_line("comber") < 0.3
+
+
+@pytest.mark.parametrize("head", ["comber", "fan"])
+def test_separate_tufts_leave_several_tracks_across_the_head(studio: Studio, head: str) -> None:
+    # With the same random clumps as a flat, all the gaps could fall at one end of the brush.
+    for seed in (6, 13, 53):
+        studio.seed, studio.loads = seed, 0
+        wet = laid_water(studio, head)[52:77, 44:85] > 0.05
+        tracks = (~wet[:-1] & wet[1:]).sum(dim=0)
+        assert int(tracks.median()) >= 3
+
+
+def test_stippler_dab_breaks_in_both_directions(studio: Studio) -> None:
+    # A single row of hairs left parallel stripes even when the brush never moved.
+    studio.load_brush("stippler", 16, {"cadmium_red": 1.5}, 1.0)
+    studio.stroke("painting", [[64, 64, 1]], 120, smooth=False)
+    dots = paint(studio, 0)[54:75, 54:75] > 0.04
+    assert 0.25 < float(dots.float().mean()) < 0.75
+    for axis in (0, 1):
+        assert float(dots.diff(dim=axis).float().mean()) > 0.15
+
+
+def test_a_fast_stippler_leaves_a_broken_mark_through_the_middle(studio: Studio) -> None:
+    # Interpolating across nearby gaps before deciding which tufts touched
+    # used to leave only flecks at the two ends of the stroke.
+    studio.load_brush("stippler", 12, {"cadmium_red": 2.2}, 0.75)
+    studio.stroke("painting", [[20, 64, 0.9], [108, 64, 0.9]], 900, smooth=False)
+    middle = paint(studio, 0)[52:77, 36:92] > 0.02
+    assert float(middle.any(0).float().mean()) > 0.5
+    assert float(middle.float().mean()) < 0.5
 
 
 def test_squirrel_carries_a_wash_further_than_synthetic(studio: Studio) -> None:
@@ -243,6 +302,103 @@ def test_flat_head_turned_end_on_draws_a_line(studio: Studio) -> None:
         return int((stroke_with(studio, "flat", twist=twist)[:, 64] > 0.05).sum())
 
     assert width(90.0) < 0.5 * width(0.0)
+
+
+@pytest.mark.parametrize("timed", [False, True])
+def test_fast_stroke_reaches_its_last_point(studio: Studio, timed: bool) -> None:
+    # A 0.24 second stroke used to lose the last 16 pixels when rounded to two clock ticks.
+    studio.load_brush("flat", 4, {"cadmium_red": 1.0}, 1.0)
+    path: list[dict[str, float]] = [{"x": 16, "y": 64}, {"x": 112, "y": 64}]
+    if timed:
+        path[0]["t"], path[1]["t"] = 0.0, 0.24
+    studio.stroke("painting", path, 400, smooth=False)
+    assert float(studio.sheets["painting"].water[64, 112]) > 0.1
+    assert studio.clock == pytest.approx(0.24, abs=0.05)
+
+
+@pytest.mark.parametrize("head", ["round", "flat", "filbert", "sword"])
+def test_a_fast_change_of_hold_shapes_both_ends_within_one_tick(studio: Studio, head: str) -> None:
+    studio.load_brush(head, 9, {"cadmium_red": 1.5}, 1)
+    path = [
+        {"x": 28, "y": 64, "pressure": 1, "angle": 0 if head == "round" else 45},
+        {
+            "x": 100,
+            "y": 64,
+            "pressure": 1,
+            "angle": 90 if head == "round" else 45,
+            "twist": 51 if head == "sword" else 90,
+        },
+    ]
+    studio.stroke("painting", path, 720, smooth=False)
+    width = (paint(studio, 0) > 0.025).sum(0)
+    start, end = int(width[36:44].median()), int(width[86:94].median())
+    assert studio.clock == pytest.approx(0.1)
+    assert end > start + 4 if head == "round" else start > end + 4
+
+
+def test_smoothing_does_not_move_the_brush_during_a_pause() -> None:
+    path = [
+        {"x": 16, "y": 64, "t": 0},
+        {"x": 80, "y": 64, "t": 0.4},
+        {"x": 80, "y": 64, "t": 1.4},
+        {"x": 80, "y": 112, "t": 1.8},
+    ]
+    traced = trace_journey(path, smooth=True, speed=120, dwell=0.3)
+    resting = journey_between(traced, 0.5, 1.3)
+    assert (resting[:, :2] == [80, 64]).all()
+
+
+@pytest.mark.parametrize("head,size,twist", [("rigger", 0.5, 0), ("flat", 1.0, 90), ("fan", 4.0, 90)])
+def test_a_fine_wet_line_between_pixel_centres_still_touches_the_sheet(
+    studio: Studio, head: str, size: float, twist: float
+) -> None:
+    # Compare the same part of the same paper with a fresh, identical load.
+    def line(painter: Studio, y: float) -> torch.Tensor:
+        painter.load_brush(head, size, {"cadmium_red": 1.0}, 1.0)
+        path = [{"x": x, "y": y, "pressure": 1, "twist": twist} for x in (24, 104)]
+        painter.stroke("painting", path, 100, smooth=False)
+        return paint(painter, 0)[:, 28:101].sum(0)
+
+    on_row = line(deepcopy(studio), 64.0)
+    between = line(studio, 64.5)
+    assert float(between.min()) > 0
+    assert float(between.sum()) == pytest.approx(float(on_row.sum()), rel=0.2)
+
+
+@pytest.mark.parametrize("head", ["flat", "fan", "filbert", "sword"])
+def test_a_fine_dab_does_not_stretch_along_the_blade(studio: Studio, head: str) -> None:
+    studio.load_brush(head, 0.5, {"cadmium_red": 1}, 1.0)
+    studio.stroke("painting", [{"x": 64.5, "y": 64.5, "pressure": 1, "angle": 0}], 120, smooth=False)
+    pigment = paint(studio, 0)
+    assert float(pigment.sum()) > 0
+    # The sword's cut can extend vertically. All four blades lie across the same two columns.
+    assert float(pigment[:, 64:66].sum()) == pytest.approx(float(pigment.sum()), rel=0.01)
+
+
+def test_a_flat_holds_its_direction_during_a_pause(studio: Studio) -> None:
+    studio.load_brush("flat", 12, {"cadmium_red": 1}, 1.0)
+    path = [{"x": x, "y": 64, "t": t} for x, t in ((24, 0), (80, 0.4), (80, 1.4))]
+    studio.stroke("painting", path, 120, smooth=True)
+    assert float(paint(studio, 0)[:, 88:].sum()) < 0.01
+
+
+@pytest.mark.parametrize("head,angle,twist", [("sword", 45, 0), ("flat", 90, 30)])
+def test_a_small_change_of_hold_does_not_change_the_shape_of_a_dab(
+    studio: Studio, head: str, angle: float, twist: float
+) -> None:
+    def dab(lean: float, turn: float) -> torch.Tensor:
+        studio.loads = 0
+        studio.load_brush(head, 20, {}, 1.0)
+        sheet = studio.sheets["painting"]
+        sheet.water.zero_()
+        sheet.saturation.zero_()
+        point = {"x": 64, "y": 64, "pressure": 1, "angle": lean, "twist": turn}
+        studio.stroke("painting", [point], 120, smooth=False, dwell=0.1)
+        return sheet.water.clone()
+
+    start = dab(angle, twist)
+    turned = dab(angle - 0.01, twist + 0.01)
+    assert float((start - turned).abs().sum()) < 0.01 * float(start.sum())
 
 
 def test_round_brush_laid_over_draws_broader_and_drier_than_upright(studio: Studio) -> None:

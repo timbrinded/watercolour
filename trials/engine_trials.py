@@ -278,7 +278,7 @@ def lighthouse_study(studio: Studio) -> None:
         studio.stroke(sheet, path, 260, True)
 
     # Lantern and windows: small dark marks.
-    studio.load_brush("rigger", 2.5, {"burnt_umber": 5.0, "french_ultramarine": 4.0}, 0.9)
+    studio.load_brush("rigger", 2.5, {"burnt_umber": 4.4, "french_ultramarine": 3.6}, 0.9)
     for path in (
         [[306, 150], [334, 150]], [[312, 124], [312, 148]], [[320, 122], [320, 148]], [[328, 124], [328, 148]],
         [[312, 215], [312, 222]], [[318, 272], [318, 279]], [[310, 380], [310, 388]],
@@ -356,7 +356,7 @@ def layered_dabs(studio: Studio) -> None:
     studio.wait(70)
     report_paper(studio, "layered_dabs, at the second layer")
     for point in ([185, 150], [200, 200]):
-        studio.load_brush("round", 8, {"cadmium_red": 8.0, "quinacridone_rose": 4.0}, 0.5)
+        studio.load_brush("round", 8, {"cadmium_red": 5.3, "quinacridone_rose": 2.7}, 0.5)
         studio.stroke("painting", [point], 100, smooth=False, dwell=0.5)
     studio.wait(45)
     report_paper(studio, "layered_dabs, when clear water is dropped")

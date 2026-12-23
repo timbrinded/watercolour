@@ -2,7 +2,7 @@
 
 A fur-bearing mammal differs from a human sitter in three ways. Its outline is hair, not a contour. Its form is carried by a coat whose direction and length change across it. Its likeness sits in a few small hard things (the eye, the nose leather, the whiskers) inside large soft masses. This file covers those three. Measure the likeness as `faces-and-detail.md` describes, and paint white fur as paper with the constructions in `glazing-and-economy.md` ("White and pale subjects on bare paper").
 
-Every figure here was measured on cold press on 0.12.0. Pixel sizes are for hairs 25 to 50 pixels long on a sheet about 780 pixels wide; scale them with the animal.
+The original portrait and measurements here are from cold press on 0.12.0. Use the [0.17.0 detail sheet](figures/brush-detail.png) for current fine lines and separated tufts. Pixel sizes are for hairs 25 to 50 pixels long on a sheet about 780 pixels wide; scale them with the animal.
 
 Contents: planning the animal; the coat, in order; what a fur mark does at each wetness; which head draws a hair; the edge of the coat; eye, nose and whiskers; from a photograph, with the measured stages; diagnosing faults.
 
@@ -55,12 +55,11 @@ Each was one 60 pixel mark at strength 2 over the dried undercoat. Width is at t
 | `sword` 3, tapered | 5 | 0.27 | A coarse hair. |
 | `round` 1.2, tapered | 2 to 3 | 0.35 | A fine hair. |
 | `rigger` 1.0, tapered | 1 | 0.34 | A hairline: a whisker, an eyelash. |
-| `comber` 3, 5 or 8, pressure 0.5, fullness 0.7 or more | about its `size` | 0.24 to 0.35 | One blunt band, not several hairs. Its ends do not taper. |
-| `comber` 5, pressure 0.25 | 4 and 2 | 0.39 | Two lines. Flicked off the edge of a coat onto bare paper it gave clumps of two or three. |
-| `comber` 5, laid over (`angle` 80) | two or three faint lines | 0.49 | Grain across a finished mass, not hairs. |
+
+On 0.17.0 a `comber` or `fan` can lay several separated tracks where the earlier brush left a single band. Compare sizes 3, 5, 8 and 12 on [bare paper and a dried wash](figures/brush-detail.png). Follow the outer ends as well as the gaps. Even distinct tracks can read as one clipped fringe. For a single guard hair or whisker use a pointed brush.
 
 - **Lay hairs in groups.** On the badger's shoulder, groups of five to ten hairs that overlap and differ in length, with quiet undercoat between one group and the next, read as coat. Lower on the flank the same hairs spread evenly read as ticks.
-- **A broken sweep for coarse coat** is the dry-brush of `SKILL.md`: a `round` 12 in `golden_synthetic`, strength 3, fullness 0.45, `angle` 50, pressure 0.75 left a broken streak on paper and over the undercoat. A `comber` 12 or a `fan` 16 left two ribbons, and a `hake` laid over at pressure 0.3 only specks.
+- **A broken sweep for coarse coat** is the dry-brush of `SKILL.md`: a `round` 12 in `golden_synthetic`, strength 3, fullness 0.45, `angle` 50, pressure 0.75 left a broken streak on paper and over the undercoat.
 - **Pale hairs over a dark** are one coat of `opaque_white` from a `round` or `rigger` of size 1 after a `dry`. Over a dark of 0.23 a load of 1.4 dried at 0.37 (a quiet strand), 2.6 at 0.42 and 3.7 at 0.53 (a tip that catches the light). Keep the strongest for the few hairs that turn into the light; `body-colour.md` has two coats and wider lines.
 
 ## The edge of the coat

@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from preview_pass import half_width, painted_width, path_points
 from style_target import remap_values
 
-from watercolor.brushes import BRUSH_TYPES
+from watercolor.brushes import BRUSH_TYPES, Brush
 from watercolor.session import BUDGETED_ACTIONS, Configuration, Session
 
 SCRIPTS = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "paint-watercolour" / "scripts"
@@ -32,8 +32,15 @@ def test_a_flat_area_remaps_to_one_value_and_distinct_values_keep_their_order() 
 
 
 @pytest.mark.parametrize("head", sorted(BRUSH_TYPES))
-def test_every_head_of_the_harness_has_a_painted_width(head: str) -> None:
-    assert painted_width(head, 10.0, 0.9) > 0
+def test_preview_uses_the_taper_of_the_head_and_hair(head: str) -> None:
+    for hair in ("", "badger", "kolinsky_sable"):
+        brush = Brush(head, 12, [], 0, [], hair)
+        width = painted_width(head, brush.size, 0.2, hair)
+        span = 2 * float(brush.radius(np.array([0.2]))[0])
+        if brush.brush_type.gaps:
+            assert 0.8 * span < width < span
+        else:
+            assert width == pytest.approx(span)
 
 
 def test_a_head_without_a_painted_width_is_refused() -> None:
@@ -93,6 +100,26 @@ def test_a_preview_draws_a_pen_line_at_the_width_the_pen_draws_it(tmp_path: Path
     assert drawn[24, 32] < 160
     assert drawn[27, 32] == 255
     assert drawn[24, 4] == 255
+
+
+def test_preview_shows_a_flat_dab_and_the_turned_edge_of_a_stroke(tmp_path: Path) -> None:
+    reference, preview, actions = tmp_path / "reference.png", tmp_path / "preview.png", tmp_path / "pass.json"
+    Image.new("RGB", (128, 96), "white").save(reference)
+    lines = [
+        {"action": "load", "brush": "flat", "size": 12, "water": 1, "pigments": {"cobalt_blue": 2}},
+        {"action": "stroke", "path": [[64, 16, 1]]},
+        {"action": "stroke", "path": [[20, 48, 1], [108, 48, 1]]},
+        {"action": "stroke", "path": [{"x": x, "y": 80, "pressure": 1, "twist": 90} for x in (20, 108)]},
+    ]
+    # The next pass starts on the blade's edge without loading a new brush.
+    continued = tmp_path / "continued.json"
+    actions.write_text(json.dumps(lines[:-1]))
+    continued.write_text(json.dumps(lines[-1:]))
+    run_script("preview_pass.py", reference, preview, actions, continued, "--sheet", "128,96", "--zoom", "1")
+    drawn = np.asarray(Image.open(preview).convert("L")) < 255
+    assert drawn[16, 55] and not drawn[25, 64]
+    assert drawn[57, 106] and not drawn[48, 116]
+    assert drawn[80, 116] and not drawn[89, 106]
 
 
 def test_a_painting_on_a_printed_ground_is_measured_against_the_page_it_was_printed_on(tmp_path: Path) -> None:

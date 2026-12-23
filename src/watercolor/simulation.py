@@ -82,7 +82,7 @@ class Contact:
     """One instant of a brush touching the sheet."""
 
     softness: float  # width of the soft edge as a fraction of the radius
-    tip: float  # depth of the brush's tip along its travel, as a fraction of its radius; 1.0 is a round tip
+    tip: float | None  # depth of a flat head as a fraction of its radius, or None for a round head
     rounded: bool  # whether a flat head ends in a curve, as a filbert does, and not square
     slant: float  # how far the end of a flat head is cut at an angle, as a fraction of its width
     twist: float  # how far the edge of a flat head is turned from square to its travel, in radians
@@ -97,7 +97,9 @@ class Contact:
     carry: float  # share of the wet paint under the hairs that the tip takes up and carries along
     uptake: float  # share of what the hairs loosen or carry that is drawn up into the body of the brush
     splay: float  # share of the brush's width where the hairs have parted and do not touch the paper
+    tufts: int  # number of deliberately separated tufts across the head
     streaking: float  # how unevenly paint is held across the hairs
+    blade: Tensor | None = None  # tip depth and twist per segment, only when they change during this tick
 
 
 Region = tuple[slice, slice]
@@ -116,6 +118,11 @@ PUSH_MOVE = 3.0
 
 # How far the hairs wander sideways as they are dragged, as a share of the brush's radius.
 HAIR_DEFLECTION = 0.2
+
+# The sheet's undulation changes contact in proportion to the radius. Its grain
+# changes the edge by a fixed number of cells, less for a fine mark.
+COCKLE_VARIATION = 0.12
+GRAIN_VARIATION = 2.0
 
 # A resting brush stops releasing water once the puddle beneath it is this deep.
 MAXIMUM_DEPTH = 2.0
@@ -174,37 +181,53 @@ def _along(values: Tensor, fraction: Tensor) -> Tensor:
     return values[:-1, None, None] + fraction * (values[1:, None, None] - values[:-1, None, None])
 
 
-def _turned_head(along: Tensor, across: Tensor, length: Tensor, tip: float, rounded: bool, twist: float) -> Tensor:
-    """Distance from each cell to a flat head, turned by an angle, at the place on its path nearest that cell.
+def _joined(hairs: Tensor, splay: float) -> Tensor:
+    """The driest hairs part first, leaving untouched paper in the gaps."""
+    return ((hairs - splay) / 0.1 + 1.0).clamp(0, 1)
 
-    The head is a bar: wide across its edge and shallow through its depth (the tip). Distance is
-    measured so that the bar's outline is at one radius. The head may stand anywhere along the
-    segment; the best place is found among the few where the distance can be least.
+
+def _soft_edge(distance: Tensor, radius: Tensor, softness: float) -> Tensor:
+    """A tip finer than one cell shares contact between neighbouring centres."""
+    return ((radius.clamp_min(1.0) - distance) / (radius * softness).clamp_min(1.0)).clamp(0, 1)
+
+
+def _flat_coverage(
+    along: Tensor, across: Tensor, length: Tensor, radius: Tensor, contact: Contact, dab: bool
+) -> Tensor:
+    """A blade swept along a segment has two sides parallel to the travel, and the sides of
+    the blade at each end. Measure the distance to each pair in pixels, so that making a
+    thin edge visible between rows of cells does not also extend the blade lengthwise.
     """
-    sine, cosine = math.sin(twist), math.cos(twist)
-
-    def measure(ahead: Tensor) -> Tensor:
-        # How far the cell lies ahead of the head, resolved along the head's edge and through its depth.
-        edge = -ahead * sine + across * cosine
-        depth = (ahead * cosine + across * sine) / tip
-        return torch.hypot(edge, depth) if rounded else torch.maximum(edge.abs(), depth.abs())
-
-    # Places where the distance can be least: where the cell is level with the edge or the depth of
-    # the head, where the two measures are equal, and where their combined square is least.
-    places = [torch.zeros_like(across)]
-    if abs(sine) > 1e-6:
-        places.append(across * cosine / sine)
-    if abs(cosine) > 1e-6:
-        places.append(-across * sine / cosine)
-    for sign in (1.0, -1.0):
-        slope = -sine - sign * cosine / tip
-        if abs(slope) > 1e-6:
-            places.append(across * (sign * sine / tip - cosine) / slope)
-    places.append(across * sine * cosine * (1.0 - 1.0 / tip**2) / (sine**2 + cosine**2 / tip**2))
-    # The head stays on its segment, so the cell is ahead of it by between (along - length) and along.
-    return torch.stack([measure(torch.maximum(torch.minimum(place, along), along - length)) for place in places]).amin(
-        0
-    )
+    tip = contact.tip
+    assert tip is not None
+    if contact.blade is None:
+        sine, cosine = math.sin(contact.twist), math.cos(contact.twist)
+    else:
+        tip, turn = contact.blade.T[:, :, None, None]
+        sine, cosine = turn.sin(), turn.cos()
+    # Coordinates along the blade and through its cut, relative to the middle of the segment.
+    # Turning a slanted cut rotates the whole head, including its corners.
+    half = length * 0.5
+    x = along - half
+    edge = -sine * x + cosine * across
+    forward = cosine - contact.slant * sine
+    sideways = sine + contact.slant * cosine
+    depth = forward * x + sideways * across
+    normal = math.hypot(1.0, contact.slant)
+    blade = _soft_edge(edge.abs() - abs(sine) * half, radius, contact.softness)
+    face = _soft_edge((depth.abs() - abs(forward) * half) / normal, radius * (tip / normal), contact.softness)
+    if contact.rounded:
+        # On an elliptical head, minimise (edge ** 2 + (depth / tip) ** 2) along the segment.
+        shift = ((sine * edge - forward * depth / tip**2) / (sine**2 + (forward / tip) ** 2)).clamp(-half, half)
+        distance = torch.hypot(edge - sine * shift, (depth + forward * shift) / tip)
+        scale = tip if dab else (forward**2 + (tip * sine) ** 2) ** 0.5
+        outline = _soft_edge(distance * scale, radius * scale, contact.softness)
+    else:
+        scale = abs(forward) + tip * abs(sine)
+        outline = _soft_edge(across.abs(), radius * scale, contact.softness)
+    # A stationary blade prints only its shallow tip. Count both partial overlaps at a corner.
+    thickness = tip / normal if dab else scale
+    return torch.minimum(blade * face, outline) * (radius * thickness).clamp_max(1.0)
 
 
 class Sheet:
@@ -658,19 +681,11 @@ class Sheet:
         softness: float,
         irregular: bool = False,
         margin: float = 0.0,
-        tip: float = 1.0,
-        rounded: bool = False,
-        slant: float = 0.0,
-        twist: float = 0.0,
+        contact: Contact | None = None,
+        heading: Tensor | None = None,
     ) -> tuple[slice, slice, Tensor]:
-        """Soft coverage in [0, 1] of a swept path of circles, within its bounding box.
-
-        An irregular edge follows the grain and the undulation of the sheet, as a wet edge does.
-        A tip shallower than 1.0 is a flat head: the mark ends square (or in a curve if rounded, or
-        at an angle if slanted) and a brush held still leaves a bar across the sheet. A flat head
-        whose edge is turned toward its direction of travel draws a narrower mark, down to a line.
-        """
-        rows, columns, reached, _ = self._sweep(points, radii, softness, irregular, margin, tip, rounded, slant, twist)
+        """Soft coverage in [0, 1] of a swept path, within its bounding box."""
+        rows, columns, reached, _ = self._sweep(points, radii, softness, irregular, margin, contact, heading)
         return rows, columns, reached.amax(dim=0)
 
     def _sweep(
@@ -680,52 +695,56 @@ class Sheet:
         softness: float,
         irregular: bool = False,
         margin: float = 0.0,
-        tip: float = 1.0,
-        rounded: bool = False,
-        slant: float = 0.0,
-        twist: float = 0.0,
+        contact: Contact | None = None,
+        heading: Tensor | None = None,
     ) -> tuple[slice, slice, Tensor, Tensor]:
         """The coverage of each segment of a swept path, (segments, rows, columns), within its bounding box, and how
         far along its segment each cell lies, for reading values given at each point with _along."""
-        reach = float(radii.max()) * (1.0 + abs(slant)) + 2.0 + margin
+        radius_max = float(radii.max())
+        projection = 1.0
+        if contact is not None and contact.tip is not None:
+            # A turned corner can project beyond the nominal radius in either direction.
+            depth = 1.0 if contact.blade is not None else contact.tip
+            projection = math.hypot(1.0, depth + abs(contact.slant))
+        reach = radius_max * projection + 2.0 + margin
+        if irregular:
+            # On a broad press the highest part of the paper can extend past the usual two-cell border.
+            raised = radius_max * (1 + COCKLE_VARIATION / 2) + GRAIN_VARIATION * (self.peak - 0.5)
+            reach = max(reach, raised * projection)
         x0 = max(int(float(points[:, 0].min()) - reach), 0)
         x1 = min(int(float(points[:, 0].max()) + reach) + 1, self.width)
         y0 = max(int(float(points[:, 1].min()) - reach), 0)
         y1 = min(int(float(points[:, 1].max()) + reach) + 1, self.height)
         rows, columns = slice(y0, max(y1, y0)), slice(x0, max(x1, x0))
         pixel = torch.stack((self._xs[rows, columns], self._ys[rows, columns]), dim=-1)
-        if len(points) == 1:
+        dab = len(points) == 1
+        if dab:
             points, radii = points.repeat(2, 1), radii.repeat(2)
-            if tip < 1.0:
-                points = points + torch.tensor([[0.0, -0.01], [0.0, 0.01]], device=points.device)
         start, end = points[:-1, None, None, :], points[1:, None, None, :]
         along = end - start
         offset = pixel[None] - start
         length = along.norm(dim=-1)
         position = (offset * along).sum(-1) / (length * length + 1e-9)
         fraction = position.clamp(0, 1)
-        distance = (offset - fraction[..., None] * along).norm(dim=-1)
-        if tip < 1.0:
-            # Across the head, signed, and along the stroke in pixels. A slanted end moves along
-            # the stroke in proportion to the position across it.
-            across = (along[..., 0] * offset[..., 1] - along[..., 1] * offset[..., 0]) / (length + 1e-9)
-            travelled = position * length + slant * across
-            fraction = (travelled / (length + 1e-9)).clamp(0, 1)
-            # Beyond either end of a segment the mark reaches only as far as the tip is deep.
-            beyond = (travelled - travelled.clamp(min=0).minimum(length)).abs() / tip
-            if twist:
-                flat = _turned_head(position * length, across, length, tip, rounded, twist)
-            else:
-                flat = torch.hypot(across, beyond) if rounded else torch.maximum(across.abs(), beyond)
-            # A step with no length has no direction to be flat across: there the head is taken as a point.
-            distance = torch.where(length > 1e-6, flat, distance)
-
         radius = _along(radii, fraction)
         if irregular:
-            roughness = (radius / 8.0).clamp(max=1.0) * 2.0  # fine marks keep a clean edge
-            radius = radius * (0.94 + 0.12 * self.cockle[rows, columns]) + roughness * (self.tooth[rows, columns] - 0.5)
-        edge = (softness * radius).clamp(min=1.0)
-        return rows, columns, ((radius - distance) / edge).clamp(0, 1), fraction
+            roughness = (radius / 8.0).clamp(max=1.0) * GRAIN_VARIATION
+            spread = 1 - COCKLE_VARIATION / 2 + COCKLE_VARIATION * self.cockle[rows, columns]
+            radius = radius * spread + roughness * (self.tooth[rows, columns] - 0.5)
+        if contact is not None and contact.tip is not None:
+            # A dab has no travel. During a pause keep the direction the brush came in on.
+            assert heading is not None
+            direction = torch.where(length[..., None] > 1e-6, along / length[..., None].clamp_min(1e-6), heading)
+            ahead = (direction * offset).sum(-1)
+            across = direction[..., 0] * offset[..., 1] - direction[..., 1] * offset[..., 0]
+            covered = _flat_coverage(ahead, across, length, radius, contact, dab)
+        else:
+            distance = (offset - fraction[..., None] * along).norm(dim=-1)
+            if contact is not None:
+                covered = _soft_edge(distance, radius, softness) * radius.clamp_max(1.0)
+            else:
+                covered = ((radius - distance) / (softness * radius).clamp(min=1.0)).clamp(0, 1)
+        return rows, columns, covered, fraction
 
     def apply_brush(
         self,
@@ -737,6 +756,7 @@ class Sheet:
         hairs: Tensor,
         on_tip: Tensor,
         reached: Tensor,
+        resting_heading: tuple[float, float],
     ) -> tuple[float, Tensor, Tensor]:
         """Work the brush along a short piece of a stroke.
 
@@ -749,16 +769,15 @@ class Sheet:
         """
         travel = points[-1] - points[0]
         distance = float(travel.norm())
+        heading = travel / distance if distance > 0 else points.new_tensor(resting_heading)
         rows, columns, coverage = self._coverage(
             points,
             radii,
             contact.softness,
             irregular=True,
             margin=distance,
-            tip=contact.tip,
-            rounded=contact.rounded,
-            slant=contact.slant,
-            twist=contact.twist,
+            contact=contact,
+            heading=heading,
         )
         if coverage.numel() == 0:
             return 0.0, torch.zeros_like(concentration), on_tip
@@ -770,16 +789,37 @@ class Sheet:
         touching = torch.maximum(touching, (water / BRIDGING_FILM).clamp(0, 1))
         # Position of each cell across the width of the brush, and the hairs that pass over it.
         # They keep their places along a stroke, so whatever they do is drawn out into streaks.
-        heading = travel / distance if distance > 0 else torch.tensor([1.0, 0.0], device=points.device)
-        across = (self._ys[rows, columns] - points[0, 1]) * heading[0] - (
-            self._xs[rows, columns] - points[0, 0]
-        ) * heading[1]
+        if distance == 0 and contact.twist:
+            # At rest the clumps sit along the turned edge, just as they do across a moving brush.
+            heading = math.cos(contact.twist) * heading + math.sin(contact.twist) * torch.stack(
+                (-heading[1], heading[0])
+            )
+        x = self._xs[rows, columns] - points[0, 0]
+        y = self._ys[rows, columns] - points[0, 1]
+        across = y * heading[0] - x * heading[1]
         # The hairs are deflected a little by the surface they are dragged over, so the streaks wander.
         across = across / radii.max() + HAIR_DEFLECTION * (2.0 * self.sizing[rows, columns] - 1.0)
-        place = ((across * 0.5 + 0.5).clamp(0, 1) * (len(hairs) - 1)).long()
-        hair = hairs[place]
-        # As a brush runs dry its hairs part into clumps, and the gaps between them leave the paper bare.
-        touching = touching * ((hair - contact.splay) / 0.1 + 1.0).clamp(0, 1)
+        if hairs.ndim == 2:
+            # A press prints the individual tips. In motion several tufts can cross the same
+            # cell. Interpolate their contact too, or two gaps can cancel a lone moving tuft.
+            along = x * heading[0] + y * heading[1]
+            grid = torch.stack((across, (along - along.clamp(0, distance)) / radii.max()), dim=-1)
+            face = torch.stack((hairs, _joined(hairs, contact.splay))) if distance else hairs[None]
+            sampled = F.grid_sample(face[None], grid[None], padding_mode="border", align_corners=True)[0]
+            hair = sampled[0]
+            joined = sampled[1] if distance else _joined(hair, contact.splay)
+        else:
+            place = ((across * 0.5 + 0.5).clamp(0, 1) * (len(hairs) - 1)).long()
+            hair = hairs[place]
+            joined = _joined(hair, contact.splay)
+        if contact.tufts:
+            # A gap and a tuft each need a pixel to be distinct. Where both fall inside a
+            # single cell, blend towards the mean share in contact instead of missing the mark.
+            width = radii.max() * (abs(math.cos(contact.twist)) if distance else 1.0)
+            resolved = (width / contact.tufts).clamp_max(1)
+            joined = resolved * joined + (1 - resolved) * (1 - contact.splay)
+            hair = resolved * hair + (1 - resolved) * 0.5
+        touching = touching * joined
         footprint = coverage * touching
         # The share of each cell that is open paper; the rest is masking fluid, which the brush meets instead.
         masked = self.mask[rows, columns]
