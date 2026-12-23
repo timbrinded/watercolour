@@ -375,9 +375,10 @@ def test_a_fine_dab_does_not_stretch_along_the_blade(studio: Studio, head: str) 
     assert float(pigment[:, 64:66].sum()) == pytest.approx(float(pigment.sum()), rel=0.01)
 
 
-def test_a_flat_holds_its_direction_during_a_pause(studio: Studio) -> None:
+@pytest.mark.parametrize("arrival", [0.4, 0.08])
+def test_a_flat_holds_its_direction_during_a_pause(studio: Studio, arrival: float) -> None:
     studio.load_brush("flat", 12, {"cadmium_red": 1}, 1.0)
-    path = [{"x": x, "y": 64, "t": t} for x, t in ((24, 0), (80, 0.4), (80, 1.4))]
+    path = [{"x": x, "y": 64, "t": t} for x, t in ((24, 0), (80, arrival), (80, arrival + 1))]
     studio.stroke("painting", path, 120, smooth=True)
     assert float(paint(studio, 0)[:, 88:].sum()) < 0.01
 

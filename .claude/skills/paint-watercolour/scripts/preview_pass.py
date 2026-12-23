@@ -141,19 +141,23 @@ def held_points(action: dict, default_pressure: float, smooth: bool) -> list[tup
     points = []
     for point in action["path"]:
         if isinstance(point, dict):
+            twist = point.get("twist", 0)
+            if not isinstance(twist, (int, float)) or not -90 <= twist <= 90:
+                raise SystemExit("twist must be between -90 and 90 degrees")
             points.append(
                 (
                     point["x"],
                     point["y"],
                     point.get("pressure", default_pressure),
                     point.get("angle", 45),
-                    point.get("twist", 0),
+                    twist,
                 )
             )
         else:
             points.append((point[0], point[1], point[2] if len(point) > 2 else default_pressure, 45, 0))
     if action.get("smooth", smooth):
-        return catmull_rom(points)
+        # A spline can overshoot between valid controls. Bound it before counting the steps of a turn.
+        return [(x, y, p, a, max(-90, min(90, t))) for x, y, p, a, t in catmull_rom(points)]
     return points
 
 
@@ -187,7 +191,7 @@ def trail(view, centres, fill, brush):
                 continue
             tip, slant, rounded = head["tip"], head["slant"], head["rounded"]
             tip = (tip + (1 - tip) * max(0, lean)) * (1 + 0.4 * min(0, lean))
-            turn = heading + math.radians(max(-90, min(90, twist)))
+            turn = heading + math.radians(twist)
             u, v = radius * math.cos(turn), radius * math.sin(turn)
             outline = [
                 (x - edge * v + (depth * tip - edge * slant) * u, y + edge * u + (depth * tip - edge * slant) * v)

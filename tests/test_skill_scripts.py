@@ -11,7 +11,7 @@ from measured_layers import PAPER
 from organic_marks import follow_inward, load, press, swelling
 from passbuilder import budgeted
 from PIL import Image, ImageDraw
-from preview_pass import half_width, painted_width, path_points
+from preview_pass import half_width, held_points, painted_width, path_points
 from style_target import remap_values
 
 from watercolor.brushes import BRUSH_TYPES, Brush
@@ -100,6 +100,16 @@ def test_a_preview_draws_a_pen_line_at_the_width_the_pen_draws_it(tmp_path: Path
     assert drawn[24, 32] < 160
     assert drawn[27, 32] == 255
     assert drawn[24, 4] == 255
+
+
+def test_preview_rejects_invalid_twist_and_bounds_a_smooth_turn() -> None:
+    points = [{"x": x, "y": 20, "twist": turn} for x, turn in enumerate((0, 90, 90, 0))]
+    # The spline overshoots 90 degrees between the two middle points.
+    curve = held_points({"path": points}, 0.7, smooth=True)
+    assert max(point[4] for point in curve) == 90
+    points[1]["twist"] = -91
+    with pytest.raises(SystemExit, match="twist"):
+        held_points({"path": points}, 0.7, smooth=True)
 
 
 def test_preview_shows_a_flat_dab_and_the_turned_edge_of_a_stroke(tmp_path: Path) -> None:

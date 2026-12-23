@@ -194,8 +194,12 @@ class Studio:
             pressure, angle, twist = (float(piece[:, column].mean()) for column in (PRESSURE, ANGLE, TWIST))
             segments = np.diff(piece[:, :2], axis=0)
             lengths = np.linalg.norm(segments, axis=1)
-            if len(lengths) and lengths[-1] > 0:
-                dx, dy = segments[-1] / lengths[-1]
+            # A pause can begin partway through this tick. Its final samples are then
+            # stationary, so remember the direction of the last segment that moved.
+            moving = np.flatnonzero(lengths > 1e-6)
+            if moving.size:
+                last = moving[-1]
+                dx, dy = segments[last] / lengths[last]
                 heading = (float(dx), float(dy))
             radii = brush.radius(piece[:, PRESSURE], piece[:, ANGLE])
             contact = brush.contact(pressure, float(lengths.sum()) / span, angle, twist)
