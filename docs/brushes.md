@@ -96,6 +96,16 @@ The second command measures contact **before drying** in `contact.csv`. It cross
 
 The third command measures dry width on cold press. In `widths.csv` each head makes four 100 px pulls with fresh loads of cobalt blue 2.2 at 165 px/s. The middle 34 columns give the span at each pressure. Sizes 6 and 24 bracket the size 12 pressure sheet. Seeds 6 and 27 are for calibration and seed 13 is for checking predictions.
 
+The [trial archive](https://github.com/timbrinded/watercolour/releases/download/v0.17.0/brush-trials-0.17.0.zip) includes the same wet pulls run with 0.16.0. The first 1,539 rows cover every head, hair and support. All left pigment above the threshold in every sampled column in both versions. The remaining 1,224 vary size and turn.
+
+| Check | 0.16.0 | 0.17.0 |
+|---|---:|---:|
+| Size and turn trials with at least one column below the visibility threshold | 356 | 22 |
+| Of those, trials with at least one column entirely free of pigment | 341 | 0 |
+| Mean absolute error of the planning script on the same 152 dry widths from seed 13 | 1.74 px | 0.82 px |
+
+The width comparison uses marks painted by 0.17.0 for both predictions. The largest remaining error was 3.04 px. Compare the actual marks in the [printable reference](https://github.com/timbrinded/watercolour/releases/download/v0.17.0/brush-reference-0.17.0.pdf).
+
 To refresh the published sheets, add `--update-reference` to the first command. This copies each finished image to the skill and updates the four older image paths in this manual. Inspect the marks and check the numerical examples before committing. Run `uv run pytest tests/test_brush_trials.py` to check the embedded passes against the trial definitions.
 
 ## How the maker's ranges map onto these

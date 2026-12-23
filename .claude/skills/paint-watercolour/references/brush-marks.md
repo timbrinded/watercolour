@@ -13,6 +13,8 @@ Start with the [head sheet](figures/brush-shapes.png). Read along one row for th
 | Why did a fast mark break up? | [Speed](figures/brush-speed.png) | Compare speeds on the same head at water 0.75. Repeat at your actual load if the stroke must stay continuous. |
 | Will the texture or edge survive? | [Paint, water and paper](figures/brush-effects.png) | Isolate water and strength. Then compare three papers and the same touch at four stages of a sienna wash. |
 
+[Print all nine sheets](https://github.com/timbrinded/watercolour/releases/download/v0.17.0/brush-reference-0.17.0.pdf) or use the linked PNGs to extract passes.
+
 ## Reading the head sheet
 
 `size` is the full-pressure radius in sheet pixels at 45°. *Span* is the median dry width across the central third of the pull, gaps included. Compare with the 100 px scale when the image is shown smaller than the sheet.
